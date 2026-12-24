@@ -1,0 +1,5 @@
+# 本地工具缓存与会话数据
+.weixin-minigame-helper/
+.weixin-minigame-helper.json
+.workbuddy/
+*.miora

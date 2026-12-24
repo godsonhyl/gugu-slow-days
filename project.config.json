@@ -1,0 +1,12 @@
+{
+  "miniprogramRoot": "./",
+  "appid": "wxff207c19d474351b",
+  "projectname": "gugu-days",
+  "description": "一日一菇 · 小菇的慢日子",
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": false
+  }
+}
