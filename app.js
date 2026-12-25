@@ -5,6 +5,7 @@
     canvas: null,
     touch: { start: [], move: [], end: [] },
     shareHandler: null,
+    timelineHandler: null,
     show: []
   };
 
@@ -84,6 +85,7 @@
   patch('onTouchMove', function (fn) { bridge.touch.move.push(fn); });
   patch('onTouchEnd', function (fn) { bridge.touch.end.push(fn); });
   patch('onShareAppMessage', function (fn) { bridge.shareHandler = fn; });
+  patch('onShareTimeline', function (fn) { bridge.timelineHandler = fn; });
   patch('onShow', function (fn) { bridge.show.push(fn); });
   patch('shareAppMessage', function () {
     try { wx.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
@@ -116,6 +118,17 @@
     else if (res.query) out.path = '/pages/index/index?' + res.query;
     return out;
   };
+  // 朋友圈分享：小程序 onShareTimeline 同样需要 query 字符串（不带 ?）
+  bridge.shareTimeline = function () {
+    var res = null;
+    try { res = bridge.timelineHandler ? bridge.timelineHandler() : null; }
+    catch (e) { res = null; }
+    res = res || { title: '小菇的慢日子', query: 'scene=daily' };
+    var out = { title: res.title || '小菇的慢日子' };
+    if (res.query) out.query = res.query;
+    if (res.imageUrl) out.imageUrl = res.imageUrl;
+    return out;
+  };
   bridge.emitShow = function (res) {
     for (var i = 0; i < bridge.show.length; i++) {
       try { bridge.show[i](res || {}); } catch (err) {}
@@ -145,6 +158,7 @@
     o.onTouchMove = function (fn) { bridge.touch.move.push(fn); };
     o.onTouchEnd = function (fn) { bridge.touch.end.push(fn); };
     o.onShareAppMessage = function (fn) { bridge.shareHandler = fn; };
+    o.onShareTimeline = function (fn) { bridge.timelineHandler = fn; };
     o.shareAppMessage = function () {
       try { native.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
     };

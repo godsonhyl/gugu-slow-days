@@ -234,6 +234,16 @@ var TERM_WISHES = [
   '今天也要好好吃饭呀'
 ];
 
+// 朋友圈卡片：随每日慢日子卡片一起晒出的短句
+var MOMENT_LINES = [
+  '今天也要慢慢来呀',
+  '把今天的好心情晒一晒',
+  '慢一点，日子会更清楚',
+  '小菇说：记得好好吃饭',
+  '收集今天的一小片阳光',
+  '愿你也被温柔对待'
+];
+
 function guestCap() {
   var g = currentGuest();
   return g ? capById(g.cap) : null;
@@ -675,6 +685,33 @@ function openPosterPanel(mode) {
   closeOtherPanels();
   ui.panel = 'poster';
 }
+function openMomentPanel() {
+  closeOtherPanels();
+  openPoster('moment');
+  var owned = state.owned.length ? state.owned : [{ cap: state.active || 'blue' }];
+  var p = ui.poster;
+  p.cap = state.active || owned[0].cap || 'blue';
+  p.lineIdx = hashStr('moment|' + todayKey() + '|' + p.cap) % MOMENT_LINES.length;
+  p.line = MOMENT_LINES[p.lineIdx];
+  ui.panel = 'poster';
+}
+function todayMomentShared() {
+  return !!(state.tips && state.tips['momentReward:' + todayKey()]);
+}
+function markMomentShared(action) {
+  var td = todayKey();
+  bumpStat('moments');
+  var first = tipOnce('momentReward:' + td);
+  if (first) {
+    state.coins += 5;
+    save();
+    burst(187, 260, '#F5D98B', 12);
+    showToast((action === 'save' ? '保存好啦' : '卡片准备好啦') + ' · 今日朋友圈打卡 +5 菇币');
+  } else {
+    save();
+    showToast(action === 'save' ? '保存好啦，打开朋友圈选这张图吧' : '选「发送给朋友」或先保存再发朋友圈');
+  }
+}
 function posterToFile() {
   try {
     if (canvas.toTempFilePathSync && ui.posterRect) {
@@ -685,24 +722,46 @@ function posterToFile() {
       var w = Math.round(r.w * scale);
       var h = Math.round(r.h * scale);
       var square = ui.poster && ui.poster.mode === 'sticker';
+      var isMomentPoster = ui.poster && ui.poster.mode === 'moment';
       return canvas.toTempFilePathSync({
         x: x, y: y, width: w, height: h,
         destWidth: square ? 500 : 600,
-        destHeight: square ? 500 : 800
+        destHeight: square ? 500 : (isMomentPoster ? 840 : 800)
       });
     }
   } catch (e) {}
   return '';
 }
 function sharePoster() {
+  var mode = ui.poster && ui.poster.mode;
+  if (mode === 'moment') { shareMomentPoster(); return; }
   var file = posterToFile();
-  var kind = ui.poster && ui.poster.mode === 'postcard' ? 'postcard' : 'sticker';
+  var kind = mode === 'postcard' ? 'postcard' : 'sticker';
   doShare(kind, file ? { imageUrl: file } : {});
 }
 function savePoster() {
   var file = posterToFile();
-  if (!file) { showToast('当前环境暂不支持保存图片，可以先转发给朋友'); return; }
-  saveImageToAlbum(file, '保存好啦，可以发给朋友或发圈啦');
+  var isMoment = ui.poster && ui.poster.mode === 'moment';
+  if (!file) {
+    showToast(isMoment ? '当前环境暂不支持保存图片，先在真机试试吧' : '当前环境暂不支持保存图片，可以先转发给朋友');
+    return;
+  }
+  if (isMoment) saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function () { markMomentShared('save'); });
+  else saveImageToAlbum(file, '保存好啦，可以发给朋友或发圈啦');
+}
+function shareMomentPoster() {
+  var file = posterToFile();
+  if (!file) { showToast('当前环境暂不支持分享图片，先在真机试试吧'); return; }
+  if (WX.showShareImageMenu) {
+    try {
+      WX.showShareImageMenu({
+        path: file,
+        success: function () { markMomentShared('share'); }
+      });
+      return;
+    } catch (e) {}
+  }
+  saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function () { markMomentShared('save'); });
 }
 function shareSticker() {
   if (IS_SHELL) { showToast('当前环境暂不能生成图片，先在真机试试吧'); return; }
@@ -741,6 +800,7 @@ function openPoster(mode, msg) {
   ui.poster = {
     mode: mode || 'sticker',
     line: pickOne(STICKER_LINES),
+    lineIdx: 0,
     msg: msg || '今天也要慢慢来呀',
     spotIdx: Math.floor(Math.random() * PHOTO_SPOTS.length),
     cap: state.active || 'blue',
@@ -1019,6 +1079,12 @@ function shareTitle(kind, extra) {
     if (!tmc) return '寄给你一张节气明信片';
     return '「' + tmc.name + '」节气明信片：' + (extra.wish || tmc.line);
   }
+  if (kind === 'moment') {
+    var evm = LIFE_EVENTS[(parseInt(extra.e, 10) || 0) % LIFE_EVENTS.length];
+    if (extra.a) return '今日一问：' + dailyQuestion() + ' 我的答案是「' + extra.a + '」';
+    if (evm) return '我的 ' + cap.name + ' 今天「' + evm.title + '」，你的小菇呢？';
+    return '我的 ' + cap.name + ' 今天也在慢慢过日子';
+  }
   if (kind === 'answer') return extra.a
     ? '今日一问：' + dailyQuestion() + ' 我的答案是「' + extra.a + '」'
     : '今日一问：' + dailyQuestion() + ' 我的答案是……';
@@ -1090,27 +1156,50 @@ function doShare(kind, extra) {
 function shareMenuQuery() {
   return shareQuery('daily', {});
 }
+function timelinePayload() {
+  var td = todayKey();
+  var ans = (state.dailyAnswers && state.dailyAnswers[td]) || '';
+  var tm = termFor(td);
+  var ev = todayEventIdx();
+  var extra = { cap: state.active || 'blue', d: td, e: ev };
+  if (ans) extra.a = cleanText(ans, 24);
+  if (tm) extra.md = tm.md;
+  return {
+    title: shareTitle('moment', { cap: extra.cap, e: ev, a: ans }),
+    query: shareQuery('moment', extra),
+    imageUrl: shareImage()
+  };
+}
 try {
-  if (WX.showShareMenu) WX.showShareMenu({ menus: ['shareAppMessage'] });
+  if (WX.showShareMenu) {
+    if (WX.onShareTimeline) WX.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] });
+    else WX.showShareMenu({ menus: ['shareAppMessage'] });
+  }
   if (WX.onShareAppMessage) WX.onShareAppMessage(function () {
     return { title: shareTitle('menu'), imageUrl: shareImage(), query: shareMenuQuery() };
   });
+  if (WX.onShareTimeline) WX.onShareTimeline(function () {
+    return timelinePayload();
+  });
 } catch (e) {}
-function saveImageToAlbum(filePath, okTip) {
+function saveImageToAlbum(filePath, okTip, onOk) {
   if (!filePath) { showToast('图片生成失败，换个方式分享吧'); return; }
   if (WX.saveImageToPhotosAlbum) {
     WX.saveImageToPhotosAlbum({
       filePath: filePath,
-      success: function () { showToast(okTip || '已保存到相册'); },
+      success: function () {
+        if (onOk) onOk();
+        else showToast(okTip || '已保存到相册');
+      },
       fail: function () {
         if (WX.showShareImageMenu) {
-          try { WX.showShareImageMenu({ path: filePath }); }
+          try { WX.showShareImageMenu({ path: filePath }); if (onOk) onOk('share'); }
           catch (e) { showToast('没有保存成功，请检查相册权限'); }
         } else showToast('没有保存成功，请检查相册权限');
       }
     });
   } else if (WX.showShareImageMenu) {
-    try { WX.showShareImageMenu({ path: filePath }); }
+    try { WX.showShareImageMenu({ path: filePath }); if (onOk) onOk('share'); }
     catch (e) { showToast('当前环境暂不支持保存图片'); }
   } else {
     showToast('当前环境暂不支持保存图片');
@@ -1247,7 +1336,7 @@ function dailyRefresh() {
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
       for (var tk in state.tips) {
-        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
     // 补上昨天及更早未及回复的便签
@@ -2615,6 +2704,7 @@ function drawShareSheet(t) {
     { label: '节气限定', icon: '节', fn: function () { openTermCard(); } },
     { label: '表情包', icon: '图', fn: function () { shareSticker(); } },
     { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
+    { label: '发朋友圈', icon: '圈', fn: function () { openMomentPanel(); } },
     { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
     { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
     { label: '答案墙', icon: '墙', fn: function () { openWall(); } },
@@ -2817,12 +2907,43 @@ function drawPosterPanel(t) {
   if (!p) { closeOtherPanels(); return; }
   drawDim(0.42);
   var isSticker = p.mode === 'sticker';
-  var pw = isSticker ? 280 : 280;
-  var ph = isSticker ? 280 : 372;
+  var isMoment = p.mode === 'moment';
+  var pw = 280;
+  var ph = isSticker ? 280 : (isMoment ? 392 : 372);
   var px = (W - pw) / 2;
   var py = Math.max(100, (H - ph) / 2 - 30);
   ui.posterRect = { x: px, y: py, w: pw, h: ph };
-  if (isSticker) {
+  if (isMoment) {
+    var mcap = capById(p.cap);
+    var mslot = SLOTS[slotIndex(new Date().getHours())];
+    var mtm = termFor();
+    var mev = lifeEvent(todayEventIdx());
+    text(todayMomentShared() ? '今日已晒到朋友圈 · 明天再来' : '保存或发朋友圈 · 今日首次 +5 菇币', W / 2, py - 16, 10, todayMomentShared() ? '#597A5C' : '#8B786B', 'center', todayMomentShared() ? 'bold' : 'normal');
+    fillRR(px + 2, py + 4, pw, ph, 18, 'rgba(40,30,24,0.25)');
+    fillRR(px, py, pw, ph, 18, '#FFF9EC', '#EADCC8', 2);
+    text('✦ 一日一菇', px + 18, py + 24, 10, '#B06D5F', 'left', 'bold');
+    var md0 = new Date();
+    text((md0.getMonth() + 1) + '月' + md0.getDate() + '日 · ' + mslot.name, px + pw - 18, py + 24, 9, C.ink2, 'right');
+    drawScene(px + 14, py + 40, pw - 28, 156, mslot.scene, t);
+    drawMushroom(px + pw / 2, py + 148, 0.58, mcap, t, wearOpts({ mood: 'happy' }));
+    fillRR(px + 24, py + 50, 70, 20, 10, 'rgba(255,253,249,0.9)');
+    text(mcap.name, px + 59, py + 60, 9, C.ink, 'center', 'bold');
+    text('✦ 今日小事件：' + mev.title, px + pw / 2, py + 216, 9.5, '#7A6353', 'center', 'bold');
+    fillRR(px + 16, py + 228, pw - 32, 58, 12, '#FBF4E8', '#EADCC8', 1);
+    var mans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+    if (mans) {
+      text(fitText('问：' + dailyQuestion(), pw - 52, 8.5), px + pw / 2, py + 242, 8.5, C.ink2, 'center');
+      text(fitText('答：' + mans, pw - 52, 10.5), px + pw / 2, py + 265, 10.5, C.ink, 'center', 'bold');
+    } else {
+      text(fitText('今日一问：' + dailyQuestion(), pw - 52, 8.5), px + pw / 2, py + 248, 8.5, C.ink2, 'center');
+      text('还没写下答案，等你来答', px + pw / 2, py + 268, 9.5, '#B8A493', 'center');
+    }
+    if (mtm) text(fitText('❋ ' + mtm.name + ' · ' + mtm.line, pw - 36, 9), px + pw / 2, py + 297, 9, '#B06D5F', 'center', 'bold');
+    fillRR(px + 42, py + 311, pw - 84, 26, 13, '#F8E9E1', '#EAD3C8', 1);
+    text(fitText(p.line, pw - 108, 10.5), px + pw / 2, py + 324, 10.5, '#B06D5F', 'center', 'bold');
+    text('已相伴 ' + daysTogether() + ' 天 · 收集 ' + state.owned.length + '/' + CAPS.length + ' 只小菇', px + pw / 2, py + 354, 8.5, C.ink2, 'center');
+    text('微信搜索「小菇的慢日子」一起慢慢过', px + pw / 2, py + 374, 8, '#B8A493', 'center');
+  } else if (isSticker) {
     fillRR(px + 2, py + 4, pw, ph, 26, 'rgba(40,30,24,0.25)');
     fillRR(px, py, pw, ph, 26, '#FFF8EC', '#EADCC8', 2);
     drawMushroom(px + pw / 2, py + 112, 0.95, capById(p.cap), t, wearOpts({ mood: 'happy' }));
@@ -2846,6 +2967,33 @@ function drawPosterPanel(t) {
     text('✦ 一日一菇', px + 55, py + 340, 8.5, '#B06D5F', 'center', 'bold');
   }
   var by = py + ph + 14;
+  if (isMoment) {
+    drawButton(30, by, 150, 36, '保存到相册', '#EAF1E5', '#597A5C', 12, function () { savePoster(); });
+    drawButton(195, by, 150, 36, '✦ 发朋友圈', C.pink, '#FFFFFF', 12, function () { sharePoster(); });
+    drawButton(30, by + 44, 92, 30, '换一句', '#EFE4D6', C.ink, 10.5, function () {
+      ui.poster.lineIdx = ((ui.poster.lineIdx || 0) + 1) % MOMENT_LINES.length;
+      ui.poster.line = MOMENT_LINES[ui.poster.lineIdx];
+    });
+    drawButton(141, by + 44, 92, 30, '换一只', '#EFE4D6', C.ink, 10.5, function () {
+      var owned = state.owned.length ? state.owned : [{ cap: state.active || 'blue' }];
+      var idx = 0;
+      for (var oi = 0; oi < owned.length; oi++) if (owned[oi].cap === ui.poster.cap) idx = oi;
+      ui.poster.cap = owned[(idx + 1) % owned.length].cap;
+    });
+    drawButton(252, by + 44, 93, 30, '分享给朋友', '#F8E9E1', '#B06D5F', 10.5, function () {
+      var one = ui.poster;
+      var extra = { cap: one.cap, e: todayEventIdx() };
+      var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+      if (ans) extra.a = cleanText(ans, 24);
+      var tm2 = termFor();
+      if (tm2) extra.md = tm2.md;
+      var file = posterToFile();
+      if (file) extra.imageUrl = file;
+      doShare('moment', extra);
+    });
+    drawOverlayClose(by + 84, function () { closePoster(); });
+    return;
+  }
   drawButton(30, by, 150, 36, isSticker ? '保存表情包' : '保存明信片', '#EAF1E5', '#597A5C', 12, function () { savePoster(); });
   drawButton(195, by, 150, 36, '✦ 分享给朋友', C.pink, '#FFFFFF', 12, function () { sharePoster(); });
   drawButton(30, by + 44, 150, 32, '换一句', '#EFE4D6', C.ink, 11, function () {
@@ -2912,6 +3060,19 @@ function drawIncomingPanel(t) {
       closeOtherPanels();
       openAnswer();
     });
+  } else if (inc.kind === 'moment') {
+    drawOverlayTitle('朋友分享的小日子', cap.name + ' 的主人 · ' + (inc.d || '').slice(5).replace('-', '/'), 180);
+    drawMushroom(187, 236, 0.46, cap, t, { mood: 'happy' });
+    var mline;
+    if (inc.a) {
+      mline = '今日一问：' + dailyQuestion(inc.d) + '\n答：「' + inc.a + '」';
+    } else {
+      var incEv = LIFE_EVENTS[(parseInt(inc.e, 10) || 0) % LIFE_EVENTS.length];
+      mline = incEv.title + '\n' + incEv.line;
+    }
+    drawTextLines(mline, 187, 288, 260, 11, C.ink, 17, 'center', 'bold');
+    drawButton(44, 340, 138, 36, '✦ 我也晒一张', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); openMomentPanel(); });
+    drawButton(194, 340, 137, 36, '去答今日一问', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openAnswer(); });
   } else if (inc.kind === 'termcard') {
     drawOverlayTitle('朋友寄来的节气卡', (inc.name || '节气') + ' · ' + (inc.line || ''), 180);
     drawMushroom(187, 230, 0.44, cap, t, { mood: 'happy' });
@@ -3345,6 +3506,13 @@ function handleLaunchQuery(q) {
   } else if (scene === 'termcard') {
     ui.tab = 'home';
     receiveTermCard(q);
+  } else if (scene === 'moment') {
+    ui.tab = 'home';
+    ui.incoming = {
+      kind: 'moment', cap: gapCapFallback(capId),
+      a: qVal(q, 'a'), e: qVal(q, 'e'), md: qVal(q, 'md'), d: qVal(q, 'd') || todayKey()
+    };
+    ui.panel = 'incoming';
   } else if (scene === 'answer') {
     ui.tab = 'home';
     ui.incoming = { kind: 'answer', cap: gapCapFallback(capId), a: qVal(q, 'a'), d: qVal(q, 'd') || todayKey() };

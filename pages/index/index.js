@@ -49,6 +49,10 @@ Page({
     return bridge.share();
   },
 
+  onShareTimeline: function () {
+    return bridge.shareTimeline();
+  },
+
   onTouchStart: function (e) { bridge.emitTouch('start', e); },
   onTouchMove: function (e) { bridge.emitTouch('move', e); },
   onTouchEnd: function (e) { bridge.emitTouch('end', e); },
