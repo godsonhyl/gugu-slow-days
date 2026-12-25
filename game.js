@@ -679,13 +679,13 @@ function placedDecos() {
     var d = state.deco[i];
     var entry = null;
     if (typeof d === 'string' && d) entry = { id: d, x: 0.5, y: 0.5, r: 0 };
-    else if (d && typeof d === 'object' && d.id) entry = { id: d.id, x: typeof d.x === 'number' ? d.x : 0.5, y: typeof d.y === 'number' ? d.y : 0.5, r: d.r || 0 };
+    else if (d && typeof d === 'object' && d.id) entry = { id: d.id, x: typeof d.x === 'number' ? d.x : 0.5, y: typeof d.y === 'number' ? d.y : 0.5, r: d.r || 0, gift: !!d.gift, by: d.by || '' };
     if (!entry) continue;
-    if (owned.indexOf(entry.id) < 0) continue;
+    if (!entry.gift && owned.indexOf(entry.id) < 0) continue; // gift 件无需拥有
     var dup = false;
     for (var j = 0; j < out.length; j++) if (out[j].id === entry.id) dup = true;
     if (dup) continue;
-    out.push({ id: entry.id, x: clamp(entry.x, 0, 1), y: clamp(entry.y, 0, 1), r: ((entry.r % 360) + 360) % 360 });
+    out.push({ id: entry.id, x: clamp(entry.x, 0, 1), y: clamp(entry.y, 0, 1), r: ((entry.r % 360) + 360) % 360, gift: entry.gift, by: entry.by });
   }
   return out;
 }
@@ -702,12 +702,14 @@ function normalizeDeco() {
       var dup = false;
       for (var j = 0; j < out.length; j++) if (out[j].id === d.id) dup = true;
       if (dup) continue;
-      out.push({
+      var ne = {
         id: d.id,
         x: clamp(typeof d.x === 'number' ? d.x : 0.5, 0, 1),
         y: clamp(typeof d.y === 'number' ? d.y : 0.5, 0, 1),
         r: ((typeof d.r === 'number' ? d.r : 0) % 360 + 360) % 360
-      });
+      };
+      if (d.gift) { ne.gift = true; ne.by = String(d.by || '').slice(0, 10); }
+      out.push(ne);
     }
   }
   state.deco = out;
@@ -718,9 +720,10 @@ function togglePlaceDeco(id) {
   normalizeDeco();
   var idx = decoEntryIndex(id);
   if (idx >= 0) {
+    var removingGift = state.deco[idx] && state.deco[idx].gift;
     state.deco.splice(idx, 1);
     save();
-    showToast('已把「' + decoById(id).name + '」收起来');
+    showToast(removingGift ? '已把这件心意收起来（送来的心意件无法再摆哦）' : '已把「' + decoById(id).name + '」收起来');
     return;
   }
   if (state.deco.length >= DECO_MAX) { showToast('菇窝里最多摆 ' + DECO_MAX + ' 件，先收起一件吧'); return; }
@@ -896,6 +899,12 @@ function drawDecoLayer(x, y, w, h, t) {
     ctx.translate(dx, dy);
     if (d.r) ctx.rotate(d.r * Math.PI / 180);
     drawDecoItem(0, 0, s, d.id, t + i * 0.7);
+    if (d.gift) { // 好友送的心意件：角标 ♥ + 署名
+      ctx.fillStyle = '#F0A6BE';
+      ctx.beginPath(); ctx.arc(s * 12, -s * 30, s * 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold ' + (7 * s) + 'px ' + FONT;
+      ctx.fillText('♥', s * 12 - s * 2.5, -s * 27.5); ctx.font = 'normal ' + FONT;
+    }
     ctx.restore();
   }
 }
@@ -2612,6 +2621,130 @@ function receiveSunsetJoin(q) {
   showToast(isNew ? cap.name + ' 的主人陪你看了日落 · +2 菇币' : '这次日落之前已经收过啦');
 }
 
+// ---------- 共同装扮菇窝（好友帮布置）----------
+// 我发起「找好友帮布置」→ 好友看到我的菇窝预览 → 好友从自有装饰里挑一件（外加人人可送的 rug 兜底）→
+// 好友回寄 → 我的菇窝多出一件带署名的心意件（gift:true，可收起但不在 decoOwned 里无法再摆）。
+// 防经济漏洞：好友只能 copy 自有件（不消耗他的所有权）；rug 是唯一免费兜底件；
+// gift 件可移除但移除后无法再摆（不在 decoOwned）；DECO_MAX 满则拒收（留重试）；nestSent 每日过期；ndone:<xid> 去重。
+function sendNestInvite() {
+  var xid = newId('nt');
+  state.nestSent = { xid: xid, d: todayKey() };
+  save();
+  var dc = placedDecos().map(function (d) { return d.id; }).join(',');
+  doShare('nestInvite', { xid: xid, dc: dc, cap: state.active || 'blue' });
+  showToast('布置请求卡寄出去啦，等朋友帮你添一件心意');
+}
+function openNestPanel(q) {
+  var xid = qVal(q, 'xid') || ('nt_' + (qVal(q, 'd') || todayKey()));
+  var hostCap = gapCapFallback(qVal(q, 'cap'));
+  var dc = qVal(q, 'dc') || '';
+  var d = qVal(q, 'd') || todayKey();
+  closeOtherPanels();
+  ui.nestIncoming = { xid: xid, cap: hostCap, dc: dc, d: d, hostName: qVal(q, 'nm') || '朋友', expired: (d !== todayKey()), sent: false };
+  ui.panel = 'nest';
+  showToast(ui.nestIncoming.expired ? '这张布置卡来自另一天，已经过期啦' : '朋友想请你帮 TA 的菇窝添一件心意');
+}
+function sendNestGift(pickId) {
+  var inc = ui.nestIncoming;
+  if (!inc || inc.expired || inc.sent) return;
+  // 好友端必须送自有件或 rug 兜底
+  if (pickId !== 'rug' && !hasDeco(pickId)) { showToast('你还没有这件小物件哦'); return; }
+  tipOnce('nestSent:' + inc.xid);
+  inc.sent = true;
+  doShare('nestDone', { xid: inc.xid, did: pickId, d: inc.d, cap: inc.cap });
+  closeOtherPanels();
+  showToast('心意寄出去啦，TA 的菇窝会多出这件小物件');
+}
+function receiveNestGift(q) {
+  var xid = qVal(q, 'xid');
+  var did = qVal(q, 'did') || 'rug';
+  var d = qVal(q, 'd') || todayKey();
+  var byUid = qVal(q, 'u');
+  var byName = qVal(q, 'nm') || '朋友';
+  var m = byUid ? mateOf(byUid, byName) : null;
+  var by = (m && m.name) ? m.name : byName;
+  var ok = true;
+  if (!state.nestSent || state.nestSent.xid !== xid || state.nestSent.d !== d) {
+    showToast('这张布置卡不是今天寄出的，收不到心意啦');
+    ok = false;
+  } else if (did !== 'rug' && !decoById(did)) {
+    showToast('朋友挑的这件小物件看不清，让 TA 再挑一次吧');
+    ok = false;
+  }
+  if (!ok) { closeOtherPanels(); ui.panel = 'incoming'; ui.incoming = { kind: 'nestDone', cap: gapCapFallback(qVal(q, 'cap')), did: did, by: by, fail: true }; return; }
+  var key = 'ndone:' + xid;
+  var isNew = true;
+  if (hasClaimedGift(key)) {
+    isNew = false;
+  } else if (!Array.isArray(state.deco) || state.deco.length >= DECO_MAX) {
+    // 菇窝摆满：不标记已领，留待收起一件后重试
+    closeOtherPanels();
+    ui.panel = 'incoming';
+    ui.incoming = { kind: 'nestDone', cap: gapCapFallback(qVal(q, 'cap')), did: did, by: by, full: true };
+    showToast('菇窝摆满啦，先收起一件再收心意');
+    return;
+  } else {
+    // 追加一件心意件（gift 标记，不在 decoOwned）
+    state.deco.push({ id: did, x: 0.15 + (hashStr(xid + '|gx') % 70) / 100, y: 0.55 + (hashStr(xid + '|gy') % 30) / 100, r: 0, gift: true, by: by });
+    markClaimedGift(key);
+    save();
+    burst(187, 260, '#F0A6BE', 12);
+  }
+  closeOtherPanels();
+  ui.panel = 'incoming';
+  ui.incoming = { kind: 'nestDone', cap: gapCapFallback(qVal(q, 'cap')), did: did, by: by, isNew: isNew };
+  showToast(isNew ? by + ' 给菇窝添了一件心意' : '这份心意之前已经收过啦');
+}
+function drawNestPanel(t) {
+  var inc = ui.nestIncoming;
+  if (!inc) { closeOtherPanels(); return; }
+  var cardH = 380, cardY = clamp(Math.round((H - cardH) / 2), 90, 130);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('帮朋友布置菇窝', (inc.hostName || '朋友') + ' 的菇窝差一件你的心意', cardY + 28);
+  // 预览区：朋友的场景框 + 小菇 + 他已摆装饰（示意）
+  var pvX = 40, pvY = cardY + 64, pvW = 287, pvH = 116;
+  var slotIdx = hashStr('nest|' + inc.d) % SLOTS.length;
+  ctx.save();
+  rr(pvX, pvY, pvW, pvH, 14); ctx.clip();
+  drawScene(pvX, pvY, pvW, pvH, SLOTS[slotIdx].scene, t);
+  drawMushroom(pvX + pvW / 2, pvY + pvH * 0.78, 0.4, capById(inc.cap), t, { mood: 'happy' });
+  ctx.restore();
+  rr(pvX, pvY, pvW, pvH, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
+  if (inc.expired) {
+    fillRR(pvX, pvY + pvH / 2 - 14, pvW, 28, 14, 'rgba(255,253,249,0.9)');
+    text('这张布置卡已经过期啦', pvX + pvW / 2, pvY + pvH / 2, 11, '#B06D5F', 'center', 'bold');
+    drawButton(44, cardY + cardH - 52, 271, 30, '知道啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+    drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+    return;
+  }
+  // 已选送过
+  if (inc.sent) {
+    fillRR(44, cardY + 198, 287, 40, 12, '#FFF3DC', '#F0DFC0', 1);
+    text('心意已寄出，TA 会收到这件小物件', 187, cardY + 222, 11, '#8A6A3C', 'center', 'bold');
+    drawButton(44, cardY + cardH - 52, 271, 30, '知道啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+    drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+    return;
+  }
+  // 选件区：自己拥有的装饰 + rug 兜底
+  text('从你的小物件里挑一件送过去', 187, cardY + 194, 10, C.ink2, 'center');
+  var picks = ownedDecos().slice(0, 5);
+  if (picks.indexOf('rug') < 0) picks.push('rug');
+  picks = picks.slice(0, 6);
+  var pW = 44, gap = 4, startX = 187 - (picks.length * (pW + gap) - gap) / 2;
+  for (var i = 0; i < picks.length; i++) {
+    var pX = startX + i * (pW + gap), pY = cardY + 210;
+    fillRR(pX, pY, pW, 44, 10, '#FBF4E8', '#EADCC8', 1);
+    drawDecoItem(pX + pW / 2, pY + 36, 0.5, picks[i], t + i);
+    var dn = decoById(picks[i]);
+    text(fitText(dn ? dn.name : '小地毯', pW - 4, 8.5), pX + pW / 2, pY + 8, 8.5, C.ink2, 'center');
+    addHot(pX, pY, pW, 44, (function (id) { return function () { sendNestGift(id); }; })(picks[i]));
+  }
+  text('「小地毯」人人可送，新朋友也能表达心意', 187, cardY + 268, 9, C.ink2, 'center');
+  drawButton(44, cardY + cardH - 52, 271, 30, '关 闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
 // ---------- 合养一只「我们的小菇」 ----------
 function raiseTotal(r) {
   r = r || state.raise;
@@ -3407,7 +3540,8 @@ var state = {
   buzzOn: true,
   remindOn: true,
   subAskDay: '',
-  outfit: { prop: '', scarf: '', bow: '', extras: [] }
+  outfit: { prop: '', scarf: '', bow: '', extras: [] },
+  nestSent: null
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -3478,6 +3612,8 @@ if (typeof state.outfit.scarf !== 'string') state.outfit.scarf = '';
 if (typeof state.outfit.bow !== 'string') state.outfit.bow = '';
 if (!Array.isArray(state.outfit.extras)) state.outfit.extras = [];
 else state.outfit.extras = state.outfit.extras.filter(function (id) { return typeof id === 'string' && id && wardrobeById(id); });
+if (!state.nestSent || typeof state.nestSent !== 'object' || !state.nestSent.xid) state.nestSent = null;
+else { if (typeof state.nestSent.xid !== 'string') state.nestSent = null; }
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -3560,6 +3696,8 @@ function shareTitle(kind, extra) {
   }
   if (kind === 'nyWish') return '我的新年愿望：「' + String(extra.msg || '新的一年，也慢慢来').slice(0, 24) + '」来捞一捞吧';
   if (kind === 'nyBless') return '捞到你的新年愿望啦：' + String(extra.msg || '新的一年也会慢慢好起来的').slice(0, 24);
+  if (kind === 'nestInvite') return '帮我布置一下菇窝吧，从你的小物件里挑一件心意';
+  if (kind === 'nestDone') return '给你菇窝添了一件小物件：「' + (decoById(extra.did) ? decoById(extra.did).name : '小地毯') + '」，快去看看';
   if (kind === 'moment') {
     var mcapId = isValidCap(extra.cap) ? extra.cap : (state.active || 'blue');
     var mcap = capById(mcapId);
@@ -3929,7 +4067,7 @@ function drawQR(x, y, size, text, color) {
   return true;
 }
 // 二维码内的紧凑分享口令：GUGU1:scene=...&cap=...&d=...（总量控制在 96 字节内，二维码最多 version 5，保证小尺寸可扫）
-var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm'];
+var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc'];
 var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1 };
 function qrShareQuery(kind, extra, fullQuery) {
   extra = extra || {};
@@ -4035,6 +4173,7 @@ function shareCardApplyKind(spec, kind, extra, h) {
   if (shareCardKindNightSun(spec, kind, extra, h)) return;
   if (shareCardKindNy(spec, kind, extra, h)) return;
   if (shareCardKindReport(spec, kind, extra, h)) return;
+  if (shareCardKindNest(spec, kind, extra, h)) return;
   if (shareCardKindPoster(spec, kind, extra, h)) return;
 }
 // 串门 / 回程 / 礼物
@@ -4461,6 +4600,34 @@ function shareCardKindReport(spec, kind, extra, h) {
   }
   return false;
 }
+// 共同装扮菇窝：找好友帮布置 / 心意已寄到
+function shareCardKindNest(spec, kind, extra, h) {
+  var activeId = h.activeId, pair = h.pair, single = h.single;
+  if (kind === 'nestInvite') {
+    var hostCap = capById(activeId);
+    spec.scene = 'meadow';
+    spec.tag = '帮我布置菇窝';
+    spec.title = hostCap.name + ' 的菇窝差一件你的心意';
+    spec.sub = '从你的小物件里挑一件送过来吧';
+    spec.note = '打开就能帮 TA 布置菇窝';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+    spec.heart = true;
+    return true;
+  }
+  if (kind === 'nestDone') {
+    var dnCap = capById(extra.cap || activeId);
+    var dnInfo = decoById(extra.did) || decoById('rug');
+    spec.scene = 'meadow';
+    spec.tag = '心意已寄到';
+    spec.title = '给 ' + (extra.by || '朋友') + ' 的菇窝添了一件心意';
+    spec.sub = dnInfo ? dnInfo.name : '小地毯';
+    spec.note = 'TA 的菇窝会多出这件小物件';
+    spec.caps = single(dnCap.id, { mood: 'happy' });
+    spec.heart = true;
+    return true;
+  }
+  return false;
+}
 // 海报类小品：合拍 / 纪念 / 现状 / 表情包 / 明信片 / 感谢 / 朋友圈
 function shareCardKindPoster(spec, kind, extra, h) {
   var activeId = h.activeId, single = h.single, active = h.active;
@@ -4882,6 +5049,7 @@ function dailyRefresh() {
     if (state.coop && state.coop.wk !== weekKey()) state.coop = null;
     if (state.sunset && state.sunset.d !== td) state.sunset = null;
     if (state.lucky && state.lucky.d !== td) state.lucky = null;
+    if (state.nestSent && state.nestSent.d !== td) state.nestSent = null;
     // 跨年愿望瓶只在窗口内有效
     if (state.nyWish && !nyWindow()) state.nyWish = null;
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
@@ -8018,6 +8186,13 @@ function drawShopPanel(t) {
     ctx.translate(dpx, dpy);
     if (pe.r) ctx.rotate(pe.r * Math.PI / 180);
     drawDecoItem(0, 0, pvS, pe.id, t + pi * 0.7);
+    if (pe.gift) { // 好友送的心意件：角标 ♥ + 署名
+      ctx.fillStyle = '#F0A6BE';
+      ctx.beginPath(); ctx.arc(pvS * 12, -pvS * 30, pvS * 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold ' + (7 * pvS) + 'px ' + FONT;
+      ctx.fillText('♥', pvS * 12 - pvS * 2.5, -pvS * 27.5); ctx.font = 'normal ' + FONT;
+      if (pe.by) text(fitText(pe.by, 70, 8), 0, -pvS * 38, 8, '#B06D5F', 'center');
+    }
     ctx.restore();
     // 命中区（拖动 + 旋转/收起手柄覆盖在物件右下）
     var hitW = 54, hitH = 54;
@@ -8098,7 +8273,8 @@ function drawShopPanel(t) {
     });
   }
   text('菇币 ' + state.coins, 287, cardY + cardH - 36, 9.5, C.ink2, 'right');
-  drawButton(44, cardY + cardH - 50, 271, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawButton(160, cardY + cardH - 50, 123, 30, '✦ 找好友帮布置', '#F8E9E1', '#B06D5F', 9.5, function () { sendNestInvite(); });
+  drawButton(44, cardY + cardH - 50, 110, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
@@ -8960,6 +9136,30 @@ function drawIncomingPanel(t) {
     drawTextLines(inc.msg || '写给未来的自己', 187, 288, 260, 11, C.ink, 15, 'center', 'bold');
     drawButton(44, 344, 138, 36, '✦ 也写一封', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openCapsuleCompose(); });
     drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'nestDone') {
+    var dnCap = capById(inc.cap);
+    var dnInfo = decoById(inc.did) || decoById('rug');
+    var dnName = dnInfo ? dnInfo.name : '小地毯';
+    if (inc.fail) {
+      drawOverlayTitle('心意没收到', '这张布置卡不是今天寄出的', 180);
+      drawMushroom(187, 234, 0.44, dnCap, t, { mood: 'calm' });
+      fillRR(44, 268, 287, 40, 12, '#FBF4E8', '#EADCC8', 1);
+      text(fitText('让朋友重新寄一张今天的布置卡吧', 260, 10.5), 187, 290, 10.5, C.ink, 'center', 'bold');
+    } else if (inc.full) {
+      drawOverlayTitle('菇窝摆满啦', dnCap.name + ' 的主人想先收起一件再收', 180);
+      drawMushroom(187, 232, 0.42, dnCap, t, { mood: 'curious' });
+      fillRR(44, 268, 287, 40, 12, '#FFF3DC', '#F0DFC0', 1);
+      text(fitText('菇窝已摆 ' + DECO_MAX + ' 件 · 去杂货铺收起一件就能收 ' + dnName, 260, 10), 187, 290, 10, '#8A6A3C', 'center', 'bold');
+      drawButton(44, 344, 138, 36, '✦ 去杂货铺', '#EAF1E5', '#597A5C', 11.5, function () { closeOtherPanels(); openShopPanel(); });
+      drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+    } else {
+      drawOverlayTitle(inc.isNew ? (inc.by + ' 给菇窝添了心意') : '心意又来啦', '朋友送来一件「' + dnName + '」', 180);
+      drawMushroom(187, 232, 0.42, dnCap, t, { mood: 'happy' });
+      fillRR(44, 268, 287, 40, 12, '#FFF3DC', '#F0DFC0', 1);
+      text(fitText((inc.isNew ? '♥ ' + inc.by + ' 的心意已摆进菇窝' : '这份心意之前已经收过啦'), 260, 10.5), 187, 290, 10.5, inc.isNew ? '#B06D5F' : C.ink2, 'center', 'bold');
+      drawButton(44, 344, 138, 36, '✦ 也请 TA 帮我', '#EAF1E5', '#597A5C', 11.5, function () { closeOtherPanels(); openShopPanel(); });
+      drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+    }
   } else if (inc.kind === 'nyWish') {
     drawOverlayTitle('一个新年愿望瓶', cap.name + ' 的主人装好了愿望', 180);
     drawScene(60, 186, 255, 96, 'seaside', t);
@@ -9220,6 +9420,7 @@ function drawPanels(t) {
   else if (ui.panel === 'capsule') drawCapsulePanel(t);
   else if (ui.panel === 'capsuleCompose') drawCapsuleComposePanel(t);
   else if (ui.panel === 'shop') drawShopPanel(t);
+  else if (ui.panel === 'nest') drawNestPanel(t);
   else if (ui.panel === 'nyCountdown') drawNyCountdownPanel(t);
   else if (ui.panel === 'nyWish') drawNyWishPanel(t);
   else if (ui.panel === 'qrcard') drawQrCardPanel(t);
@@ -9424,7 +9625,7 @@ WX.onTouchEnd(function (e) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || ''].join('|');
 }
 function friendSceneHint(scene, capId, q) {
   var cap = capById(gapCapFallback(capId));
@@ -9536,6 +9737,10 @@ function handleLaunchQuery(q) {
     receiveSunset(q);
   } else if (scene === 'sunsetJoin') {
     receiveSunsetJoin(q);
+  } else if (scene === 'nestInvite') {
+    openNestPanel(q);
+  } else if (scene === 'nestDone') {
+    receiveNestGift(q);
   } else if (scene === 'nyWish') {
     receiveNyWish(q);
   } else if (scene === 'nyBless') {
