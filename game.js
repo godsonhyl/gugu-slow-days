@@ -616,11 +616,22 @@ function receiveVisitReturn(q) {
   var host = capById(qVal(q, 'host'));
   var msg = cleanText(qVal(q, 'msg'), 48) || VISIT_RETURN_LINES[0];
   var acts = clamp(parseInt(qVal(q, 'acts'), 10) || 0, 0, GUEST_ACTS.length);
+  var lid = qVal(q, 'lid') || ('vr_' + guest.id + '_' + host.id + '_' + (qVal(q, 'd') || todayKey()));
+  var isNew = true;
+  if (hasClaimedGift(lid)) {
+    isNew = false;
+  } else {
+    markClaimedGift(lid);
+    state.coins += 5;
+    bumpStat('visits');
+    save();
+    burst(187, 240, '#F5D98B', 12);
+  }
   closeOtherPanels();
-  ui.incoming = { kind: 'visitReturn', cap: guest.id, host: host.id, msg: msg, acts: acts, d: qVal(q, 'd') || todayKey() };
+  ui.incoming = { kind: 'visitReturn', cap: guest.id, host: host.id, msg: msg, acts: acts, d: qVal(q, 'd') || todayKey(), isNew: isNew };
   ui.tab = 'home';
   ui.panel = 'incoming';
-  showToast(guest.name + ' 从朋友家回来啦');
+  showToast(isNew ? guest.name + ' 从朋友家回来啦 · +5 菇币' : guest.name + ' 已经从朋友家回来过啦');
 }
 // ---------- 重复款「换一换」 ----------
 function dupCount(id) { return (state.dups && state.dups[id]) || 0; }
@@ -3412,7 +3423,9 @@ function drawIncomingPanel(t) {
     drawMushroom(187, 234, 0.46, cap, t, { mood: 'happy', prop: 'note' });
     fillRR(44, 266, 287, 56, 14, '#FBF4E8', '#EADCC8', 1);
     drawTextLines(inc.msg || '今天也被好好照顾了', 187, 294, 262, 11, C.ink, 15, 'center', 'bold');
-    text(inc.acts > 0 ? '它在你家完成了 ' + inc.acts + '/3 件小事' : '它在朋友家过了一天', 187, 330, 9.5, '#9A7A5C', 'center');
+    var vrStatus = inc.acts > 0 ? '它在你家完成了 ' + inc.acts + '/3 件小事' : '它在朋友家过了一天';
+    if (inc.isNew === false) vrStatus += ' · 之前已经收过啦';
+    text(vrStatus, 187, 330, 9.5, '#9A7A5C', 'center');
     drawButton(44, 348, 138, 36, '✦ 也请它来串门', C.pink, '#FFFFFF', 11.5, function () { closeOtherPanels(); openVisitCompose(); });
     drawButton(194, 348, 137, 36, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
   } else if (inc.kind === 'exchangeDone') {
