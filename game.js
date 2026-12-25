@@ -175,7 +175,8 @@ function capById(id) {
   return CAPS[0];
 }
 function rr(x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
+  w = Math.max(0, w); h = Math.max(0, h);
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -540,7 +541,7 @@ function drawScene(x, y, w, h, scene, t) {
     drawSun(x + w - 58, y + 48, 22, '#FFF0B8');
     drawCloud(x + 80 + Math.sin(t * 0.3) * 10, y + 55, 0.85, 0.95);
     ctx.fillStyle = '#8BCBD8';
-    ctx.fillRect(x, groundY - 12, w, h - groundY + 12);
+    ctx.fillRect(x, groundY - 12, w, y + h - groundY + 12);
     ctx.strokeStyle = 'rgba(255,255,255,0.7)';
     ctx.lineWidth = 2;
     for (var i = 0; i < 4; i++) {
@@ -590,7 +591,8 @@ function drawScene(x, y, w, h, scene, t) {
       ctx.strokeStyle = '#E6D3BC'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(sx, y + 69); ctx.lineTo(sx + 46, y + 69); ctx.stroke();
     }
-    fillRR(x, groundY + 16, w, h - groundY, 0, '#E7CFAF');
+    var kTop = Math.min(groundY + 16, y + h - 10);
+    fillRR(x, kTop, w, y + h - kTop, 0, '#E7CFAF');
     fillRR(x + 210, groundY - 12, 95, 30, 6, '#D7B48E');
     drawSun(x + 285, y + 24, 12, '#FFE5AD');
   } else if (scene === 'coffee') {
@@ -599,7 +601,8 @@ function drawScene(x, y, w, h, scene, t) {
     ctx.strokeStyle = '#D9C6AF'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x + 107, y + 26); ctx.lineTo(x + 107, y + 176); ctx.stroke();
     drawSun(x + 245, y + 60, 20, '#FFE7B0');
-    fillRR(x, groundY + 22, w, h - groundY, 0, '#DFC7A9');
+    var cTop = Math.min(groundY + 22, y + h - 10);
+    fillRR(x, cTop, w, y + h - cTop, 0, '#DFC7A9');
     fillRR(x + 40, groundY + 22, 265, 14, 6, '#C9A884');
   } else if (scene === 'rainy') {
     skyGrad(x, y, w, h, '#A9BAC8', '#CFD9DE');
@@ -625,7 +628,8 @@ function drawScene(x, y, w, h, scene, t) {
   } else if (scene === 'desk') {
     skyGrad(x, y, w, h, '#4C4F68', '#6B6475');
     drawStars(t, 10);
-    fillRR(x, groundY + 22, w, h - groundY, 0, '#B99574');
+    var dTop = Math.min(groundY + 22, y + h - 10);
+    fillRR(x, dTop, w, y + h - dTop, 0, '#B99574');
     ctx.fillStyle = 'rgba(255,224,155,0.20)';
     ctx.beginPath(); ctx.moveTo(x + 285, y + 70); ctx.lineTo(x + 170, groundY + 24);
     ctx.lineTo(x + 330, groundY + 24); ctx.closePath(); ctx.fill();
@@ -1091,16 +1095,16 @@ function drawBlind(t) {
     ctx.restore();
     text(ui.boxPhase === 'shake' ? '轻轻晃一晃……' : '今天会遇见哪一顶帽子呢？', 187, areaY + 232, 11, C.ink2, 'center');
     addHot(bx - 70, by - 80, 140, 140, function () {
-      if (ui.boxPhase === 'idle') doDraw(ui.freeDraw);
+      if (ui.boxPhase === 'idle') doDraw(state.freeDraw);
     });
   }
 
   // 主按钮
   var by2 = areaY + areaH + 14;
-  var label = ui.boxPhase === 'reveal' ? '收下它，再拆一个' : (ui.freeDraw ? '免费拆一个盲盒' : '拆一个盲盒 · 30 菇币');
-  drawButton(16, by2, 343, 48, label, ui.freeDraw ? '#8FBE94' : C.pink, '#FFFFFF', 15, function () {
+  var label = ui.boxPhase === 'reveal' ? '收下它，再拆一个' : (state.freeDraw ? '免费拆一个盲盒' : '拆一个盲盒 · 30 菇币');
+  drawButton(16, by2, 343, 48, label, state.freeDraw ? '#8FBE94' : C.pink, '#FFFFFF', 15, function () {
     if (ui.boxPhase === 'reveal') { ui.boxPhase = 'idle'; return; }
-    doDraw(ui.freeDraw);
+    doDraw(state.freeDraw);
   });
 
   // 签到 / 激励视频 / 保底
