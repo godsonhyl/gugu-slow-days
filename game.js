@@ -661,20 +661,62 @@ function ownedDecos() {
   return out;
 }
 function hasDeco(id) { return ownedDecos().indexOf(id) >= 0; }
-// 当前摆放（最多 4 件，未拥有自动剔除）
+// 一件摆放的小物件是否在 state.deco 里（新格式：{id,x,y,r}）
+function decoEntryIndex(id) {
+  if (!Array.isArray(state.deco)) return -1;
+  for (var i = 0; i < state.deco.length; i++) {
+    if (state.deco[i] && state.deco[i].id === id) return i;
+  }
+  return -1;
+}
+// 当前摆放（最多 4 件，未拥有自动剔除；返回 {id,x,y,r} 对象列表，坐标归一化 0~1）
+// 兼容旧格式：若 state.deco 里仍有 string 元素，按默认位置兜底
 function placedDecos() {
   if (!Array.isArray(state.deco)) state.deco = [];
   var owned = ownedDecos();
   var out = [];
   for (var i = 0; i < state.deco.length && out.length < DECO_MAX; i++) {
-    if (owned.indexOf(state.deco[i]) >= 0 && out.indexOf(state.deco[i]) < 0) out.push(state.deco[i]);
+    var d = state.deco[i];
+    var entry = null;
+    if (typeof d === 'string' && d) entry = { id: d, x: 0.5, y: 0.5, r: 0 };
+    else if (d && typeof d === 'object' && d.id) entry = { id: d.id, x: typeof d.x === 'number' ? d.x : 0.5, y: typeof d.y === 'number' ? d.y : 0.5, r: d.r || 0 };
+    if (!entry) continue;
+    if (owned.indexOf(entry.id) < 0) continue;
+    var dup = false;
+    for (var j = 0; j < out.length; j++) if (out[j].id === entry.id) dup = true;
+    if (dup) continue;
+    out.push({ id: entry.id, x: clamp(entry.x, 0, 1), y: clamp(entry.y, 0, 1), r: ((entry.r % 360) + 360) % 360 });
   }
   return out;
+}
+// 存档归一化：旧格式（['id1','id2']）迁移成 [{id,x,y,r}]，新格式补全字段
+function normalizeDeco() {
+  if (!Array.isArray(state.deco)) state.deco = [];
+  var out = [];
+  for (var i = 0; i < state.deco.length && out.length < DECO_MAX; i++) {
+    var d = state.deco[i];
+    if (typeof d === 'string' && d) {
+      // 旧格式：给一个默认落位（错开摆开）
+      out.push({ id: d, x: clamp(0.22 + (out.length % 2) * 0.56, 0, 1), y: 0.5, r: 0 });
+    } else if (d && typeof d === 'object' && d.id) {
+      var dup = false;
+      for (var j = 0; j < out.length; j++) if (out[j].id === d.id) dup = true;
+      if (dup) continue;
+      out.push({
+        id: d.id,
+        x: clamp(typeof d.x === 'number' ? d.x : 0.5, 0, 1),
+        y: clamp(typeof d.y === 'number' ? d.y : 0.5, 0, 1),
+        r: ((typeof d.r === 'number' ? d.r : 0) % 360 + 360) % 360
+      });
+    }
+  }
+  state.deco = out;
 }
 function togglePlaceDeco(id) {
   if (!hasDeco(id)) { showToast('还没有这件小物件哦'); return; }
   if (!Array.isArray(state.deco)) state.deco = [];
-  var idx = state.deco.indexOf(id);
+  normalizeDeco();
+  var idx = decoEntryIndex(id);
   if (idx >= 0) {
     state.deco.splice(idx, 1);
     save();
@@ -682,10 +724,23 @@ function togglePlaceDeco(id) {
     return;
   }
   if (state.deco.length >= DECO_MAX) { showToast('菇窝里最多摆 ' + DECO_MAX + ' 件，先收起一件吧'); return; }
-  state.deco.push(id);
+  state.deco.push({ id: id, x: 0.5, y: 0.5, r: 0 });
   save();
   burst(187, 260, '#F5D98B', 10);
   showToast('「' + decoById(id).name + '」摆进菇窝啦');
+}
+// 拖动一件已摆放的小物件（归一化坐标，写回 state.deco 并保存）
+function moveDeco(idx, x, y) {
+  if (!Array.isArray(state.deco) || !state.deco[idx] || typeof state.deco[idx] !== 'object') return;
+  state.deco[idx].x = clamp(x, 0, 1);
+  state.deco[idx].y = clamp(y, 0, 1);
+  save();
+}
+// 旋转一件已摆放的小物件（每次 +90°）
+function rotateDeco(idx) {
+  if (!Array.isArray(state.deco) || !state.deco[idx] || typeof state.deco[idx] !== 'object') return;
+  state.deco[idx].r = (((state.deco[idx].r || 0) + 90) % 360 + 360) % 360;
+  save();
 }
 function buyDeco(id) {
   var d = decoById(id);
@@ -705,7 +760,7 @@ function buyDeco(id) {
   burst(187, 260, '#F5D98B', 12);
   showToast('「' + d.name + '」买好啦，摆进菇窝看看');
 }
-function openShopPanel() { closeOtherPanels(); ui.shopScroll = 0; ui.panel = 'shop'; }
+function openShopPanel() { closeOtherPanels(); ui.shopScroll = 0; normalizeDeco(); ui.panel = 'shop'; }
 
 // ---------- 跨年限定（12/26 ~ 1/3 时间窗口）----------
 // 跨年倒计时：每天一句确定性寄语（12-26 ~ 01-01）
@@ -829,19 +884,18 @@ function drawDecoLayer(x, y, w, h, t) {
   var list = placedDecos();
   if (!list.length) return;
   var s = Math.max(0.5, Math.min(1.15, w / 343));
-  var groundY = y + h * 0.72;
-  // 固定槽位（相对布局），按摆放顺序取
-  var slots = [
-    { dx: 0.18, dy: 0 }, { dx: 0.82, dy: 0 },
-    { dx: 0.18, dy: -0.16 }, { dx: 0.82, dy: -0.16 }
-  ];
   for (var i = 0; i < list.length && i < DECO_MAX; i++) {
-    var d = decoById(list[i]);
-    if (!d) continue;
-    var sl = slots[i];
-    var dx = x + w * sl.dx;
-    var dy = groundY + sl.dy * h + 18;
-    drawDecoItem(dx, dy, s, d.id, t + i * 0.7);
+    var d = list[i];
+    var dinfo = decoById(d.id);
+    if (!dinfo) continue;
+    // 归一化坐标 (0~1) 映射到场景框内，y 略压低贴地面感
+    var dx = x + (0.08 + d.x * 0.84) * w;
+    var dy = y + (0.3 + d.y * 0.6) * h + 18;
+    ctx.save();
+    ctx.translate(dx, dy);
+    if (d.r) ctx.rotate(d.r * Math.PI / 180);
+    drawDecoItem(0, 0, s, d.id, t + i * 0.7);
+    ctx.restore();
   }
 }
 function drawDecoItem(x, y, s, id, t) {
@@ -3154,7 +3208,7 @@ function todaySnapshot() {
     m: liveMood(si, true).label, v: g ? g.cap : '', w: wsh ? wsh.id : '', wl: wsh ? (wsh.lit || 0) : 0,
     t: ct ? ct.name : '', ch: todayChallenge().id,
     dt: daysTogether(), wk: wk, nm: nm ? nm : '', sg: signOf().k,
-    dc: placedDecos().slice(0, DECO_MAX)
+    dc: placedDecos().slice(0, DECO_MAX).map(function (d) { return d.id; })
   };
 }
 function todayPayload() {
@@ -3402,6 +3456,7 @@ if (!state.mates || typeof state.mates !== 'object') state.mates = {};
 if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
 else state.decoOwned = state.decoOwned.filter(function (id) { return typeof id === 'string' && id; });
 if (!Array.isArray(state.deco)) state.deco = [];
+normalizeDeco();
 if (!state.nyWish || typeof state.nyWish !== 'object') state.nyWish = null;
 if (!state.pendingMissed || typeof state.pendingMissed !== 'object' || !Array.isArray(state.pendingMissed.days)) state.pendingMissed = null;
 if (typeof state.missedDay !== 'string') state.missedDay = '';
@@ -7818,21 +7873,66 @@ function drawMatesPanel(t) {
 }
 
 function drawShopPanel(t) {
-  var cardH = Math.min(520, Math.max(380, H - navH - 96));
+  var cardH = Math.min(540, Math.max(420, H - navH - 96));
   var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
-  drawOverlayTitle('菇窝杂货铺', '用菇币或重复款换小物件，摆进菇窝装点日子', cardY + 28);
-  // 预览：当前菇窝小图（含已摆放物件）
-  drawScene(44, cardY + 56, 287, 92, SLOTS[slotIndex(new Date().getHours())].scene, t);
-  drawMushroom(187, cardY + 124, 0.42, capById(state.active || 'blue'), t, { mood: 'calm' });
-  drawDecoLayer(44, cardY + 56, 287, 92, t);
+  drawOverlayTitle('菇窝杂货铺', '买小物件 · 拖拽摆放 · 点 ↻ 旋转 · 点 ✕ 收起', cardY + 28);
+  // 布置预览区：场景框 + 已摆放物件可拖动 + 每件带 ↻ 旋转 / ✕ 收起
+  var pvX = 40, pvY = cardY + 58, pvW = 287, pvH = 132;
+  ctx.save();
+  rr(pvX, pvY, pvW, pvH, 14); ctx.clip();
+  drawScene(pvX, pvY, pvW, pvH, SLOTS[slotIndex(new Date().getHours())].scene, t);
+  drawMushroom(pvX + pvW / 2, pvY + pvH * 0.78, 0.42, capById(state.active || 'blue'), t, { mood: 'calm' });
+  ctx.restore();
+  rr(pvX, pvY, pvW, pvH, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
+  // 自行绘制可拖拽物件（读 placedDecos 新格式，带旋转）
   var placed = placedDecos();
-  text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件', 287, cardY + 52, 8.5, C.ink2, 'right');
+  text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件 · 拖动小物件摆位置', 287, cardY + 54, 8.5, C.ink2, 'right');
+  var pvS = Math.max(0.5, Math.min(1.15, pvW / 343));
+  for (var pi = 0; pi < placed.length; pi++) {
+    var pe = placed[pi];
+    var dinfo = decoById(pe.id);
+    if (!dinfo) continue;
+    var dpx = pvX + (0.08 + pe.x * 0.84) * pvW;
+    var dpy = pvY + (0.3 + pe.y * 0.6) * pvH + 18;
+    ctx.save();
+    ctx.translate(dpx, dpy);
+    if (pe.r) ctx.rotate(pe.r * Math.PI / 180);
+    drawDecoItem(0, 0, pvS, pe.id, t + pi * 0.7);
+    ctx.restore();
+    // 命中区（拖动 + 旋转/收起手柄覆盖在物件右下）
+    var hitW = 54, hitH = 54;
+    var hx = dpx - hitW / 2, hy = dpy - hitH / 2;
+    addHot(hx, hy, hitW, hitH, (function (idx) {
+      return function (x, y, sx, sy, moveY, moveX) {
+        if (moveY || moveX) {
+          var nx = (moveX || 0) / (pvW * 0.84);
+          var ny = (moveY || 0) / (pvH * 0.6);
+          var base = state.deco[idx];
+          if (base && typeof base === 'object') moveDeco(idx, base.x + nx, base.y + ny);
+        }
+      };
+    })(state.deco.indexOf(pe) >= 0 ? state.deco.indexOf(pe) : pi));
+    // ↻ 旋转手柄
+    var rotBX = dpx + 18, rotBY = dpy - 30;
+    fillRR(rotBX - 9, rotBY - 9, 18, 18, 9, 'rgba(255,253,249,0.9)', '#EADCC8', 1);
+    text('↻', rotBX, rotBY, 11, '#B06D5F', 'center', 'bold');
+    addHot(rotBX - 11, rotBY - 11, 22, 22, (function (idx) {
+      return function () { rotateDeco(idx); playSfx('tap'); buzz('light'); };
+    })(state.deco.indexOf(pe) >= 0 ? state.deco.indexOf(pe) : pi));
+    // ✕ 收起手柄
+    var rmBX = dpx - 20, rmBY = dpy - 30;
+    fillRR(rmBX - 9, rmBY - 9, 18, 18, 9, 'rgba(255,253,249,0.9)', '#EADCC8', 1);
+    text('✕', rmBX, rmBY, 11, '#B06D5F', 'center', 'bold');
+    addHot(rmBX - 11, rmBY - 11, 22, 22, (function (id) {
+      return function () { togglePlaceDeco(id); };
+    })(pe.id));
+  }
   // 列表
-  var top = cardY + 158;
-  var viewH = cardH - 158 - 64;
-  var rowH = 64, contentH = DECOS.length * rowH;
+  var top = cardY + 200;
+  var viewH = cardH - 200 - 64;
+  var rowH = 58, contentH = DECOS.length * rowH;
   ui.shopScroll = clamp(ui.shopScroll || 0, 0, Math.max(0, contentH - viewH));
   ctx.save();
   ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
@@ -7841,28 +7941,28 @@ function drawShopPanel(t) {
     var ry = top + i * rowH - ui.shopScroll;
     if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
     fillRR(40, ry, 287, rowH - 6, 12, i % 2 ? '#FBF4E8' : '#FFF9E7', '#EFE3C6', 1);
-    drawDecoItem(72, ry + 42, 0.95, d.id, t + i);
+    drawDecoItem(72, ry + 36, 0.8, d.id, t + i);
     var owned = hasDeco(d.id);
-    var isPlaced = placed.indexOf(d.id) >= 0;
-    text(d.name, 108, ry + 22, 11.5, C.ink, 'left', 'bold');
-    text(d.line, 108, ry + 38, 9, C.ink2, 'left');
+    var isPlaced = decoEntryIndex(d.id) >= 0;
+    text(d.name, 108, ry + 18, 11.5, C.ink, 'left', 'bold');
+    text(d.line, 108, ry + 32, 9, C.ink2, 'left');
     if (owned) {
-      text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 54, 9, '#7AA86F', 'left', 'bold');
+      text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
     } else {
-      text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 54, 9, '#B06D5F', 'left', 'bold');
+      text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 46, 9, '#B06D5F', 'left', 'bold');
     }
     // 右侧按钮
     var btnW = 78, btnX = 248;
     if (owned && isPlaced) {
-      drawButton(btnX, ry + 16, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 12, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (owned) {
-      drawButton(btnX, ry + 16, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 12, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (d.dup) {
       var canDup = dupCaps().length > 0;
-      drawButton(btnX, ry + 16, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 12, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
     } else {
       var canBuy = state.coins >= d.price;
-      drawButton(btnX, ry + 16, btnW, 30, canBuy ? '买下来' : '菇币不足', canBuy ? '#F8E9E1' : '#EAE3D6', canBuy ? '#B06D5F' : '#B0A99A', 10.5, (function (id) { return function () { buyDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 12, btnW, 30, canBuy ? '买下来' : '菇币不足', canBuy ? '#F8E9E1' : '#EAE3D6', canBuy ? '#B06D5F' : '#B0A99A', 10.5, (function (id) { return function () { buyDeco(id); }; })(d.id));
     }
   }
   ctx.restore();
@@ -9116,6 +9216,7 @@ function hit(x, y) {
 }
 var touchStartY = 0;
 var touchLastY = 0;
+var touchLastX = 0;
 var touchStartX = 0;
 var touchStartTime = 0;
 var touchStartHot = null;
@@ -9128,6 +9229,7 @@ WX.onTouchStart(function (e) {
     touchStartX = e.touches[0].clientX / K;
     touchStartY = e.touches[0].clientY / K;
     touchLastY = touchStartY;
+    touchLastX = touchStartX;
     var h = hit(e.touches[0].clientX / K, touchStartY - TOP);
     touchStartHot = h;
   }
@@ -9165,9 +9267,11 @@ WX.onTouchMove(function (e) {
     }
     // 拖动回调接收本次移动增量（累计位移会让滚动多走好几倍）
     var stepY = curY - touchLastY;
+    var stepX = curX - touchLastX;
     touchLastY = curY;
+    touchLastX = curX;
     var h = hit(curX, curY - TOP);
-    if (h && h.fn.length >= 5) h.fn(0, 0, 0, 0, stepY);
+    if (h && h.fn.length >= 5) h.fn(0, 0, 0, 0, stepY, stepX);
   }
 });
 WX.onTouchEnd(function (e) {
