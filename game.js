@@ -259,6 +259,23 @@ var GUEST_ACTS = [
   { k: 'photo', label: '拍合影', done: '拍合影', line: '和小菇拍了一张合影，收进回程卡里啦' }
 ];
 
+// 好友协力周目标：每周由日期确定性选一个，同一天所有设备看到同一个
+var COOP_GOALS = [
+  { id: 'steps', title: '一起攒够 60 步慢日子', need: 60, unit: '步', metric: 'total' },
+  { id: 'pets',  title: '一起陪小菇玩 40 次',   need: 40, unit: '次', metric: 'pets' },
+  { id: 'notes', title: '一起写 14 张便签',     need: 14, unit: '张', metric: 'notes' }
+];
+
+// 许愿池：每天可以选一个小小心愿，请朋友来点亮
+var WISH_POOL = [
+  { id: 'sun',      text: '想晒一整个下午的太阳' },
+  { id: 'night',    text: '想听一句晚安' },
+  { id: 'dinner',   text: '想有人陪我吃晚饭' },
+  { id: 'sunset',   text: '想去看一次日落' },
+  { id: 'pinecone', text: '想收到一颗小松果' },
+  { id: 'rest',     text: '想安安静静发会儿呆' }
+];
+
 function guestCap() {
   var g = currentGuest();
   return g ? capById(g.cap) : null;
@@ -289,6 +306,14 @@ function enc(str) {
 function todayKey(d) {
   d = d || new Date();
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+// 自然周（周一起算）的日期键，用于每周协力目标
+function weekKey(d) {
+  d = d || new Date();
+  var day = d.getDay();
+  var diff = day === 0 ? -6 : 1 - day;
+  var m = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
+  return todayKey(m);
 }
 function weekName(d) {
   var a = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -408,6 +433,7 @@ function pushMoment(title, line, capId, shareKind, shareExtra) {
 function closeOtherPanels() {
   ui.panel = '';
   ui.milestone = null;
+  ui.coopIncoming = null;
 }
 function openShareSheet() { closeOtherPanels(); ui.panel = 'share'; }
 function openReport() { closeOtherPanels(); ui.panel = 'report'; }
@@ -870,6 +896,232 @@ function closeWall() {
   closeOtherPanels();
   if (ui.tab === 'album' && ui.albumTab === 'rank') requestRank(true);
 }
+// ---------- 好友协力周目标 ----------
+function coopGoal() {
+  return COOP_GOALS[hashStr('coop|' + weekKey()) % COOP_GOALS.length];
+}
+function coopGoalById(id) {
+  for (var i = 0; i < COOP_GOALS.length; i++) if (COOP_GOALS[i].id === id) return COOP_GOALS[i];
+  return null;
+}
+function coopMyProgress(goal) {
+  if (!goal) return 0;
+  var wk = weekKey(), td = todayKey(), sum = 0;
+  var stats = state.dailyStats || {};
+  for (var k in stats) {
+    if (k < wk || k > td) continue;
+    var s = stats[k] || {};
+    if (goal.metric === 'total') sum += (s.pets || 0) + (s.notes || 0) + (s.photos || 0) + (s.draws || 0);
+    else sum += (s[goal.metric] || 0);
+  }
+  return sum;
+}
+function currentCoop() {
+  var c = state.coop;
+  var g = coopGoal();
+  if (!c || typeof c !== 'object') return null;
+  if (c.wk !== weekKey() || c.goal !== g.id) return null;
+  return c;
+}
+function coopCheckReward() {
+  var g = coopGoal();
+  var c = currentCoop();
+  if (!c || c.rewarded) return false;
+  var total = coopMyProgress(g) + (c.mate || 0);
+  if (total < g.need || (c.mate || 0) <= 0) return false;
+  c.rewarded = true;
+  if (c.xid && !hasClaimedGift('co:' + c.xid)) markClaimedGift('co:' + c.xid);
+  state.coins += 20;
+  bumpStat('coop');
+  save();
+  burst(187, 260, '#F5D98B', 16);
+  showToast('本周协力目标达成啦 · +20 菇币');
+  return true;
+}
+function openCoopPanel() {
+  closeOtherPanels();
+  ui.coopIncoming = null;
+  ui.panel = 'coop';
+  coopCheckReward();
+}
+function sendCoopInvite() {
+  var g = coopGoal();
+  var c = currentCoop();
+  if (!c) {
+    c = { wk: weekKey(), goal: g.id, xid: newId('co'), mate: 0, mateCap: '', rewarded: false };
+    state.coop = c;
+    save();
+  }
+  doShare('coop', { goal: g.id, mine: coopMyProgress(g), wk: weekKey(), xid: c.xid });
+  closeOtherPanels();
+  showToast('协力邀请发出去啦，等朋友一起完成');
+}
+function openCoopIncoming(q) {
+  var goal = coopGoalById(qVal(q, 'goal')) || coopGoal();
+  var wk = qVal(q, 'wk') || weekKey();
+  var xid = qVal(q, 'xid') || ('co_' + goal.id + '_' + wk);
+  var friendProgress = clamp(parseInt(qVal(q, 'mine'), 10) || 0, 0, 9999);
+  var expired = wk !== weekKey();
+  closeOtherPanels();
+  ui.coopIncoming = {
+    goal: goal.id, wk: wk, xid: xid, friendProgress: friendProgress,
+    host: gapCapFallback(qVal(q, 'cap')), expired: expired, done: false, sent: false, result: ''
+  };
+  ui.panel = 'coop';
+  showToast(expired ? '这个协力目标来自上一周，已经过期啦' : '朋友发起了本周协力目标');
+}
+function finishCoopIncoming(achieved) {
+  var inc = ui.coopIncoming;
+  if (!inc || inc.done) return;
+  var goal = coopGoalById(inc.goal) || coopGoal();
+  var my = coopMyProgress(goal);
+  if (inc.expired) { inc.result = '这周的协力目标已经过去啦'; return; }
+  var total = my + inc.friendProgress;
+  var reached = achieved && total >= goal.need;
+  var prev = state.coop;
+  if (reached) {
+    var key = 'co:' + inc.xid;
+    if (!hasClaimedGift(key)) {
+      markClaimedGift(key);
+      state.coins += 20;
+      bumpStat('coop');
+      burst(187, 240, '#F5D98B', 14);
+    }
+    inc.result = '协力达成！一起 +20 菇币，回信告诉朋友吧';
+  } else {
+    inc.result = '已经把进度告诉朋友啦，一起加油';
+  }
+  // 把「加入朋友的目标」落到自己的协力面板里，之后打开还能看到双方进度
+  state.coop = {
+    wk: inc.wk, goal: goal.id, xid: inc.xid,
+    mate: inc.friendProgress, mateCap: inc.host,
+    rewarded: reached || !!(prev && prev.xid === inc.xid && prev.rewarded)
+  };
+  save();
+  inc.done = true;
+  inc.sent = true;
+  doShare('coopJoin', { goal: goal.id, mine: my, wk: inc.wk, xid: inc.xid });
+}
+function receiveCoopJoin(q) {
+  var goal = coopGoalById(qVal(q, 'goal'));
+  if (!goal) { showToast('这张协力卡有点模糊，没看清目标'); return; }
+  var wk = qVal(q, 'wk') || weekKey();
+  if (wk !== weekKey()) { showToast('这周的协力目标已经过去啦'); return; }
+  var xid = qVal(q, 'xid') || '';
+  var mate = clamp(parseInt(qVal(q, 'mine'), 10) || 0, 0, 9999);
+  var mateCap = gapCapFallback(qVal(q, 'cap'));
+  var c = currentCoop();
+  if (!c) {
+    c = { wk: wk, goal: goal.id, xid: xid || newId('co'), mate: 0, mateCap: '', rewarded: false };
+    state.coop = c;
+  }
+  if (xid) c.xid = xid;
+  c.mate = mate;
+  c.mateCap = mateCap;
+  var total = coopMyProgress(goal) + mate;
+  var justDone = false;
+  if (total >= goal.need && !c.rewarded) {
+    c.rewarded = true;
+    if (c.xid && !hasClaimedGift('co:' + c.xid)) markClaimedGift('co:' + c.xid);
+    state.coins += 20;
+    bumpStat('coop');
+    justDone = true;
+    burst(187, 240, '#F5D98B', 16);
+  }
+  save();
+  closeOtherPanels();
+  ui.coopIncoming = null;
+  ui.panel = 'coop';
+  showToast(justDone ? '本周协力目标达成啦 · +20 菇币' : '朋友加入了协力目标 · 还差 ' + Math.max(0, goal.need - total) + ' ' + goal.unit);
+}
+
+// ---------- 许愿池 ----------
+function wishById(id) {
+  for (var i = 0; i < WISH_POOL.length; i++) if (WISH_POOL[i].id === id) return WISH_POOL[i];
+  return null;
+}
+function wishText(id) {
+  var w = wishById(id);
+  return w ? w.text : '一个小小心愿';
+}
+function currentWish() {
+  if (!state.wish || typeof state.wish !== 'object') return null;
+  if (state.wish.d !== todayKey()) return null;
+  if (!wishById(state.wish.id)) return null;
+  return state.wish;
+}
+function openWishPanel() {
+  closeOtherPanels();
+  ui.coopIncoming = null;
+  ui.panel = 'wish';
+}
+function chooseWish(id) {
+  if (!wishById(id)) return;
+  var cur = currentWish();
+  if (cur && cur.lit > 0 && cur.id !== id) { showToast('已经有朋友帮你点亮啦，明天再换一个吧'); return; }
+  state.wish = { d: todayKey(), id: id, lit: cur && cur.id === id ? (cur.lit || 0) : 0 };
+  save();
+  if (!cur || cur.id !== id) showToast('今天的小心愿记下啦');
+}
+function sendWish() {
+  var w = currentWish();
+  if (!w) { showToast('先选一个今天的小心愿吧'); return; }
+  doShare('wish', { id: w.id, d: w.d, wid: newId('w'), cap: state.active || 'blue' });
+  closeOtherPanels();
+  showToast('心愿卡寄出去啦，等朋友来点亮');
+}
+function receiveWish(q) {
+  var id = qVal(q, 'id');
+  if (!wishById(id)) { showToast('这张心愿卡有点模糊，没看清愿望'); return; }
+  var cap = capById(qVal(q, 'cap'));
+  var d = qVal(q, 'd') || todayKey();
+  var wid = qVal(q, 'wid') || ('w_' + id + '_' + d + '_' + cap.id);
+  closeOtherPanels();
+  ui.incoming = { kind: 'wish', cap: cap.id, id: id, d: d, wid: wid, lit: hasClaimedGift('lit:' + wid) };
+  ui.tab = 'home';
+  ui.panel = 'incoming';
+  showToast(cap.name + ' 的主人寄来一个小愿望');
+}
+function lightWish() {
+  var inc = ui.incoming;
+  if (!inc || inc.kind !== 'wish') return;
+  if (inc.lit) { showToast('你已经帮 TA 点亮过啦'); return; }
+  markClaimedGift('lit:' + inc.wid);
+  inc.lit = true;
+  bumpStat('wishes');
+  save();
+  burst(187, 240, '#F5D98B', 12);
+  doShare('wishLit', { id: inc.id, d: inc.d, wid: inc.wid, cap: state.active || 'blue' });
+  showToast('点亮啦 · 把这份心意寄回去');
+}
+function receiveWishLit(q) {
+  var id = qVal(q, 'id');
+  var d = qVal(q, 'd') || todayKey();
+  var wid = qVal(q, 'wid') || ('w_lit_' + id + '_' + d);
+  var cap = capById(qVal(q, 'cap'));
+  var key = 'lit:' + wid;
+  var isNew = false;
+  if (!hasClaimedGift(key)) {
+    markClaimedGift(key);
+    isNew = true;
+    var w = currentWish();
+    if (w && w.d === d && w.id === id) {
+      w.lit = (w.lit || 0) + 1;
+      save();
+    }
+  }
+  closeOtherPanels();
+  var w2 = currentWish();
+  var matches = w2 && w2.d === d && w2.id === id;
+  ui.incoming = {
+    kind: 'wishLit', cap: cap.id, id: id, d: d, isNew: isNew,
+    lit: matches ? (w2.lit || 0) : 0, text: wishText(id)
+  };
+  ui.tab = 'home';
+  ui.panel = 'incoming';
+  showToast(isNew ? cap.name + ' 的主人帮你点亮了心愿' : '这份点亮已经收过啦');
+}
+
 // ---------- 今日约定（每日三件小事，增强参与感） ----------
 function dailyTasks() {
   var td = todayKey();
@@ -897,6 +1149,11 @@ function openTasksPanel() { closeOtherPanels(); ui.panel = 'tasks'; }
 function openPosterPanel(mode) {
   openPoster(mode, mode === 'postcard' ? pickOne(VISIT_MSGS) : '今天也要慢慢来呀');
   closeOtherPanels();
+  ui.panel = 'poster';
+}
+function openReportPoster() {
+  closeOtherPanels();
+  openPoster('report');
   ui.panel = 'poster';
 }
 function openMomentPanel() {
@@ -937,10 +1194,11 @@ function posterToFile() {
       var h = Math.round(r.h * scale);
       var square = ui.poster && ui.poster.mode === 'sticker';
       var isMomentPoster = ui.poster && ui.poster.mode === 'moment';
+      var isReportPoster = ui.poster && ui.poster.mode === 'report';
       return canvas.toTempFilePathSync({
         x: x, y: y, width: w, height: h,
         destWidth: square ? 500 : 600,
-        destHeight: square ? 500 : (isMomentPoster ? 840 : 800)
+        destHeight: square ? 500 : (isMomentPoster ? 840 : (isReportPoster ? 1070 : 800))
       });
     }
   } catch (e) {}
@@ -949,6 +1207,12 @@ function posterToFile() {
 function sharePoster() {
   var mode = ui.poster && ui.poster.mode;
   if (mode === 'moment') { shareMomentPoster(); return; }
+  if (mode === 'report') {
+    var rf = posterToFile();
+    var rr = weeklyReport();
+    doShare('report', rf ? { n: rr.total, imageUrl: rf } : { n: rr.total });
+    return;
+  }
   var file = posterToFile();
   var kind = mode === 'postcard' ? 'postcard' : 'sticker';
   doShare(kind, file ? { imageUrl: file } : {});
@@ -961,6 +1225,7 @@ function savePoster() {
     return;
   }
   if (isMoment) saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function (act) { markMomentShared(act === 'share' ? 'share' : 'save'); });
+  else if (ui.poster && ui.poster.mode === 'report') saveImageToAlbum(file, '周报长图保存好啦，可以发朋友圈啦');
   else saveImageToAlbum(file, '保存好啦，可以发给朋友或发圈啦');
 }
 function shareMomentPoster() {
@@ -1107,9 +1372,10 @@ function todaySnapshot() {
   var evTitle = LIFE_EVENTS[evIdx] ? LIFE_EVENTS[evIdx].title : '';
   var slot = SLOTS[si];
   var g = currentGuest();
+  var wsh = currentWish();
   return {
     d: todayKey(), c: (state.active || 'blue'), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans,
-    m: slot ? slot.mood : '', v: g ? g.cap : ''
+    m: slot ? slot.mood : '', v: g ? g.cap : '', w: wsh ? wsh.id : '', wl: wsh ? (wsh.lit || 0) : 0
   };
 }
 function todayPayload() {
@@ -1255,7 +1521,9 @@ var state = {
   taskRewardDay: '',
   dups: {},
   pokeDay: '',
-  pokedRows: []
+  pokedRows: [],
+  coop: null,
+  wish: null
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -1283,6 +1551,8 @@ if (!Array.isArray(state.termStamps)) state.termStamps = [];
 else state.termStamps = state.termStamps.filter(function (md) { return typeof md === 'string' && md; });
 if (!state.dups || typeof state.dups !== 'object') state.dups = {};
 if (!Array.isArray(state.pokedRows)) state.pokedRows = [];
+if (!state.coop || typeof state.coop !== 'object') state.coop = null;
+if (!state.wish || typeof state.wish !== 'object') state.wish = null;
 function save() {
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
   reportScore(false);
@@ -1312,6 +1582,20 @@ function shareTitle(kind, extra) {
   }
   if (kind === 'exchangeDone') {
     return '换好啦！我把「' + capById(extra.want).name + '」寄给你，快收下';
+  }
+  if (kind === 'coop') {
+    var cg = coopGoalById(extra.goal) || coopGoal();
+    return '这周一起完成「' + cg.title + '」吧，我已经走了 ' + (extra.mine || 0) + ' ' + cg.unit;
+  }
+  if (kind === 'coopJoin') {
+    var cg2 = coopGoalById(extra.goal) || coopGoal();
+    return '我加入协力目标啦！「' + cg2.title + '」我们已经有 ' + ((extra.mine || 0) + '') + ' ' + cg2.unit + '了';
+  }
+  if (kind === 'wish') {
+    return '我有个小小心愿：' + wishText(extra.id) + '，能帮我点亮吗？';
+  }
+  if (kind === 'wishLit') {
+    return '帮你点亮心愿啦：' + wishText(extra.id) + ' ✦';
   }
   if (kind === 'moment') {
     var mcapId = isValidCap(extra.cap) ? extra.cap : (state.active || 'blue');
@@ -1581,6 +1865,9 @@ function dailyRefresh() {
     }
     // 串门的小菇只在当天出现
     if (state.guest && state.guest.d !== td) state.guest = null;
+    // 心愿与协力目标都按天 / 自然周过期
+    if (state.wish && state.wish.d !== td) state.wish = null;
+    if (state.coop && state.coop.wk !== weekKey()) state.coop = null;
     if (state.relay && state.relay.day && state.relay.day !== td) state.relay = { day: td, lines: [] };
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
@@ -1634,7 +1921,8 @@ var ui = {
   letterMsg: '',
   termScroll: 0,
   termWish: '',
-  exchange: null
+  exchange: null,
+  coopIncoming: null
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -2387,6 +2675,14 @@ function drawHome(t) {
       fillRR(104, by + 56, 212 * pr, 8, 4, C.pink);
       text(pr === 0 && state.petCount > 0 ? '满啦' : Math.round(pr * 100) + '%', 326, by + 61, 10, C.ink2, 'right');
     }
+    if (by + 102 < H - navH) {
+      var cg = coopGoal();
+      var cc = currentCoop();
+      var ctot = Math.min(cg.need, coopMyProgress(cg) + (cc ? (cc.mate || 0) : 0));
+      drawButton(16, by + 74, 165, 30, '✦ 本周协力 ' + ctot + '/' + cg.need, cc && cc.rewarded ? '#EAF1E5' : '#FFF3DC', cc && cc.rewarded ? '#597A5C' : '#8A6A3C', 10.5, function () { openCoopPanel(); });
+      var cw = currentWish();
+      drawButton(194, by + 74, 165, 30, cw ? ('♡ 心愿 · ' + (cw.lit > 0 ? '已点亮 ' + cw.lit : wishText(cw.id).slice(0, 6))) : '♡ 许愿池', cw && cw.lit > 0 ? '#F8E9E1' : '#EAF1E5', cw && cw.lit > 0 ? '#B06D5F' : '#597A5C', 10.5, function () { openWishPanel(); });
+    }
   }
 }
 
@@ -2962,7 +3258,7 @@ function drawPhotoBook(y, t) {
 // ---------- 覆盖层与社交面板 ----------
 function drawShareSheet(t) {
   drawDim(0.32);
-  var sheetH = 438;
+  var sheetH = 498;
   var y0 = H - sheetH;
   fillRR(-2, y0 - 8, W + 4, sheetH + BOT + 10, 22, C.paper);
   text('和好友一起玩', 187, y0 + 24, 15, C.ink, 'center', 'bold');
@@ -2977,6 +3273,8 @@ function drawShareSheet(t) {
     { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
     { label: '换一换', icon: '换', fn: function () { openExchangePanel(''); } },
     { label: '今日约定', icon: '约', fn: function () { openTasksPanel(); } },
+    { label: '协力目标', icon: '力', fn: function () { openCoopPanel(); } },
+    { label: '许愿池', icon: '愿', fn: function () { openWishPanel(); } },
     { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
     { label: '答案墙', icon: '墙', fn: function () { openWall(); } },
     { label: '今日合拍', icon: '合', fn: function () { openCompat(''); } },
@@ -3246,18 +3544,154 @@ function drawExchangePanel(t) {
   drawOverlayClose(464, function () { closeOtherPanels(); });
 }
 
+function drawCoopPanel(t) {
+  var g = coopGoal();
+  var c = currentCoop();
+  var inc = ui.coopIncoming;
+  var my = coopMyProgress(g);
+  var mate = inc ? inc.friendProgress : (c ? (c.mate || 0) : 0);
+  var total = Math.min(g.need, my + mate);
+  var done = c && c.rewarded;
+  var cardH = 380;
+  var cardY = clamp(Math.round((H - cardH) / 2), 100, 140);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('本周协力目标', g.title, cardY + 30);
+  text('和好友一起完成，双方各得 +20 菇币', 187, cardY + 56, 10, C.ink2, 'center');
+  // 两只小菇并排
+  drawMushroom(104, cardY + 126, 0.56, capById(state.active || 'blue'), t, wearOpts({ mood: 'happy' }));
+  text('我 ' + my + ' ' + g.unit, 104, cardY + 170, 10, C.ink, 'center', 'bold');
+  text('＋', 187, cardY + 126, 16, C.pink, 'center', 'bold');
+  if (mate > 0) {
+    drawMushroom(270, cardY + 126, 0.56, capById((inc && inc.host) || (c && c.mateCap) || 'red'), t, { mood: 'happy' });
+    text('朋友 ' + mate + ' ' + g.unit, 270, cardY + 170, 10, C.ink, 'center', 'bold');
+  } else {
+    fillRR(216, cardY + 92, 108, 64, 16, '#F7F2EC', '#E8E0D6', 1);
+    text('等朋友加入', 270, cardY + 118, 10, C.ink2, 'center');
+    text('发张协力卡邀请 TA', 270, cardY + 136, 8.5, '#BAA793', 'center');
+  }
+  // 进度条
+  var barY = cardY + 198;
+  fillRR(44, barY, 287, 14, 7, '#EFE5D8');
+  var pct = clamp(total / g.need, 0, 1);
+  fillRR(44, barY, Math.max(0, 287 * pct), 14, 7, done ? '#8FBE94' : C.pink);
+  text(total + ' / ' + g.need + ' ' + g.unit, 187, barY + 32, 12, C.ink, 'center', 'bold');
+  if (inc && !inc.done) {
+    if (inc.expired) {
+      fillRR(44, cardY + 256, 287, 38, 12, '#F7F2EC', '#E8E0D6', 1);
+      text('这周的协力目标已经过去啦，下周再来', 187, cardY + 275, 10.5, C.ink2, 'center');
+    } else {
+      var would = my + inc.friendProgress;
+      fillRR(44, cardY + 256, 287, 38, 12, would >= g.need ? '#FFF3DC' : '#FBF4E8', would >= g.need ? '#F0DFC0' : '#EADCC8', 1);
+      text(would >= g.need ? '你的 ' + my + ' + 朋友的 ' + inc.friendProgress + ' 已经够啦！' : '你的 ' + my + ' + 朋友的 ' + inc.friendProgress + '，还差 ' + (g.need - would) + ' ' + g.unit, 187, cardY + 275, 10, would >= g.need ? '#8A6A3C' : '#8A745F', 'center', 'bold');
+      drawButton(44, cardY + 304, 138, 34, '✦ 一起加油', C.pink, '#FFFFFF', 12, function () { finishCoopIncoming(true); });
+      drawButton(194, cardY + 304, 137, 34, '先不参加', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+    }
+  } else if (inc && inc.done) {
+    fillRR(44, cardY + 256, 287, 36, 12, '#F1F7EC', '#D9E6D2', 1);
+    text(inc.result || '已经把进度告诉朋友啦', 187, cardY + 274, 10.5, '#597A5C', 'center', 'bold');
+    drawButton(44, cardY + 304, 287, 34, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+  } else if (done) {
+    fillRR(44, cardY + 256, 287, 36, 12, '#F1F7EC', '#D9E6D2', 1);
+    text('✓ 本周协力目标已达成 · +20 菇币已入账', 187, cardY + 274, 10.5, '#597A5C', 'center', 'bold');
+    drawButton(44, cardY + 304, 138, 34, '✦ 分享成果', C.pink, '#FFFFFF', 12, function () {
+      doShare('report', { n: weeklyReport().total });
+    });
+    drawButton(194, cardY + 304, 137, 34, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  } else if (c && (c.mate || 0) > 0) {
+    fillRR(44, cardY + 256, 287, 36, 12, '#FBF4E8', '#EADCC8', 1);
+    text('朋友已经加入啦，一起去完成剩下的 ' + Math.max(0, g.need - total) + ' ' + g.unit, 187, cardY + 274, 10, '#8A745F', 'center', 'bold');
+    drawButton(44, cardY + 304, 138, 34, '✦ 告诉朋友进度', C.pink, '#FFFFFF', 11.5, function () {
+      doShare('coop', { goal: g.id, mine: my, wk: weekKey(), xid: c.xid });
+    });
+    drawButton(194, cardY + 304, 137, 34, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  } else {
+    fillRR(44, cardY + 256, 287, 36, 12, '#FBF4E8', '#EADCC8', 1);
+    text('把这周的目标分享给一位好友，一起完成吧', 187, cardY + 274, 10, '#8A745F', 'center', 'bold');
+    drawButton(44, cardY + 304, 287, 34, '✦ 邀请好友一起完成', C.pink, '#FFFFFF', 12.5, function () { sendCoopInvite(); });
+  }
+  drawOverlayClose(cardY + 348, function () { closeOtherPanels(); });
+}
+
+function drawWishPanel(t) {
+  var w = currentWish();
+  var cardH = Math.min(430, Math.max(360, H - navH - 120));
+  var cardY = clamp(Math.round((H - cardH) / 2), 100, 130);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('许愿池', w ? (w.lit > 0 ? '心愿被点亮啦 · ' + w.lit + ' 位朋友帮了你' : '今天的小小心愿') : '选一个今天的小心愿', cardY + 30);
+  text('选好愿望后寄给朋友，朋友点一下就能点亮', 187, cardY + 56, 10, C.ink2, 'center');
+  for (var i = 0; i < WISH_POOL.length; i++) {
+    var opt = WISH_POOL[i];
+    var col = i % 2, row = Math.floor(i / 2);
+    var bx = 40 + col * 150, by = cardY + 74 + row * 52;
+    var on = w && w.id === opt.id;
+    fillRR(bx, by, 143, 44, 12, on ? '#FBEDE6' : '#FBF4E8', on ? C.pink : '#EADCC8', on ? 1.6 : 1);
+    text(fitText((on ? '✦ ' : '♡ ') + opt.text, 125, 10), bx + 71, by + 22, 10, on ? '#B06D5F' : C.ink, 'center', on ? 'bold' : 'normal');
+    (function (id) { addHot(bx, by, 143, 44, function () { chooseWish(id); }); })(opt.id);
+  }
+  var infoY = cardY + 244;
+  if (w && w.lit > 0) {
+    fillRR(44, infoY - 20, 287, 34, 12, '#FFF3DC', '#F0DFC0', 1);
+    text('✦ ' + w.lit + ' 位朋友点亮了「' + wishText(w.id) + '」', 187, infoY - 3, 10, '#8A6A3C', 'center', 'bold');
+  } else if (w) {
+    fillRR(44, infoY - 20, 287, 34, 12, '#FBF4E8', '#EADCC8', 1);
+    text('还没有朋友点亮，寄张心愿卡试试吧', 187, infoY - 3, 10, '#8A745F', 'center');
+  } else {
+    fillRR(44, infoY - 20, 287, 34, 12, '#FBF4E8', '#EADCC8', 1);
+    text('先点上面选一个愿望吧', 187, infoY - 3, 10, '#8A745F', 'center');
+  }
+  drawButton(44, cardY + cardH - 96, 138, 34, '✦ 寄给朋友', w ? C.pink : '#F3EAE0', w ? '#FFFFFF' : C.ink2, 12, function () { sendWish(); });
+  drawButton(194, cardY + cardH - 96, 137, 34, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 52, function () { closeOtherPanels(); });
+}
+
 function drawPosterPanel(t) {
   var p = ui.poster;
   if (!p) { closeOtherPanels(); return; }
   drawDim(0.42);
   var isSticker = p.mode === 'sticker';
   var isMoment = p.mode === 'moment';
+  var isReport = p.mode === 'report';
   var pw = 280;
-  var ph = isSticker ? 280 : (isMoment ? 392 : 372);
+  var ph = isSticker ? 280 : (isMoment ? 392 : (isReport ? 500 : 372));
   var px = (W - pw) / 2;
   var py = Math.max(100, (H - ph) / 2 - 30);
+  if (isReport) py = Math.max(12, Math.min(py, H - ph - 92));
   ui.posterRect = { x: px, y: py, w: pw, h: ph };
-  if (isMoment) {
+  if (isReport) {
+    var rpt = weeklyReport();
+    var rcap = capById(state.active || 'blue');
+    fillRR(px + 2, py + 4, pw, ph, 18, 'rgba(40,30,24,0.25)');
+    fillRR(px, py, pw, ph, 18, '#FFF9EC', '#EADCC8', 2);
+    text('✦ 一日一菇', px + 18, py + 24, 10, '#B06D5F', 'left', 'bold');
+    var rd2 = new Date();
+    text((rd2.getMonth() + 1) + '月' + rd2.getDate() + '日 · 本周周报', px + pw - 18, py + 24, 9, C.ink2, 'right');
+    text('这一周的慢日子', px + pw / 2, py + 52, 15, C.ink, 'center', 'bold');
+    text('和 ' + rcap.name + ' 一起走过 ' + rpt.daysCount + ' 天', px + pw / 2, py + 72, 9.5, C.ink2, 'center');
+    drawMushroom(px + pw / 2, py + 128, 0.52, rcap, t, wearOpts({ mood: 'happy' }));
+    // 7 天柱状图
+    var rcx = px + 28, rcy = py + 236, rcw = pw - 56, rch = 92;
+    var maxV = 1;
+    for (var rj = 0; rj < rpt.days.length; rj++) if (rpt.days[rj].total > maxV) maxV = rpt.days[rj].total;
+    ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(rcx, rcy + rch); ctx.lineTo(rcx + rcw, rcy + rch); ctx.stroke();
+    for (var rk = 0; rk < rpt.days.length; rk++) {
+      var rday = rpt.days[rk];
+      var rbw = 18, rgap = (rcw - rbw * 7) / 6;
+      var rbx = rcx + rk * (rbw + rgap);
+      var rbh = Math.round((rday.total / maxV) * (rch - 8));
+      fillRR(rbx, rcy + rch - rbh, rbw, rbh, 5, rday.total ? C.pink : '#EFE5D8');
+      text(rday.label, rbx + rbw / 2, rcy + rch + 12, 7.5, C.ink2, 'center');
+    }
+    fillRR(px + 16, py + 352, pw - 32, 62, 12, '#FBF4E8', '#EADCC8', 1);
+    text('点一点 ' + rpt.pets + ' · 便签 ' + rpt.notes + ' · 合影 ' + rpt.photos + ' · 盲盒 ' + rpt.draws, px + pw / 2, py + 370, 9, C.ink, 'center', 'bold');
+    text('共有 ' + rpt.total + ' 步慢日子 · 连续陪伴 ' + (state.streak || 1) + ' 天', px + pw / 2, py + 388, 9, C.ink2, 'center');
+    text('收集 ' + state.owned.length + '/' + CAPS.length + ' 只小菇 · ' + (termFor() ? termFor().name : '每一天都值得慢慢过'), px + pw / 2, py + 404, 8.5, C.ink2, 'center');
+    fillRR(px + 42, py + 430, pw - 84, 26, 13, '#F8E9E1', '#EAD3C8', 1);
+    text('今天的慢日子，明天继续呀', px + pw / 2, py + 443, 10, '#B06D5F', 'center', 'bold');
+    text('微信搜索「小菇的慢日子」一起慢慢过', px + pw / 2, py + 474, 8, '#B8A493', 'center');
+  } else if (isMoment) {
     var mcap = capById(p.cap);
     var mslot = SLOTS[slotIndex(new Date().getHours())];
     var mtm = termFor();
@@ -3311,6 +3745,12 @@ function drawPosterPanel(t) {
     text('✦ 一日一菇', px + 55, py + 340, 8.5, '#B06D5F', 'center', 'bold');
   }
   var by = py + ph + 14;
+  if (isReport) {
+    drawButton(30, by, 150, 36, '保存长图', '#EAF1E5', '#597A5C', 12, function () { savePoster(); });
+    drawButton(195, by, 150, 36, '✦ 分享给朋友', C.pink, '#FFFFFF', 12, function () { sharePoster(); });
+    drawOverlayClose(by + 48, function () { closePoster(); });
+    return;
+  }
   if (isMoment) {
     drawButton(30, by, 150, 36, '保存到相册', '#EAF1E5', '#597A5C', 12, function () { savePoster(); });
     drawButton(195, by, 150, 36, '✦ 发朋友圈', C.pink, '#FFFFFF', 12, function () { sharePoster(); });
@@ -3367,11 +3807,11 @@ function drawReportPanel(t) {
   }
   text('点一点 ' + r.pets + ' · 便签 ' + r.notes + ' · 合影 ' + r.photos + ' · 盲盒 ' + r.draws, 187, 368, 10.5, C.ink, 'center', 'bold');
   text('已相伴 ' + r.daysCount + ' 天 · 连续陪伴 ' + (state.streak || 1) + ' 天', 187, 390, 10.5, C.ink2, 'center');
-  drawButton(44, 414, 138, 34, '✦ 分享周报', C.pink, '#FFFFFF', 12, function () {
+  drawButton(44, 408, 138, 34, '✦ 分享周报', C.pink, '#FFFFFF', 12, function () {
     doShare('report', { n: r.total });
   });
-  drawButton(194, 414, 137, 34, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
-  drawOverlayClose(458, function () { closeOtherPanels(); });
+  drawButton(194, 408, 137, 34, '✦ 周报长图', '#EAF1E5', '#597A5C', 12, function () { openReportPoster(); });
+  drawOverlayClose(452, function () { closeOtherPanels(); });
 }
 
 function drawAnsweredPanel(t) {
@@ -3435,6 +3875,22 @@ function drawIncomingPanel(t) {
     drawTextLines(inc.isNew ? '你寄出的「' + capById(inc.host).name + '」换回了这位新朋友' : '这次交换已经收下过啦', 187, 289, 262, 11, C.ink, 15, 'center', 'bold');
     drawButton(44, 348, 138, 36, '去抽盲盒', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); ui.tab = 'blind'; });
     drawButton(194, 348, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'wish') {
+    drawOverlayTitle('朋友的小小心愿', cap.name + ' 的主人希望', 180);
+    drawMushroom(187, 232, 0.44, cap, t, { mood: 'happy' });
+    fillRR(44, 268, 287, 42, 14, '#FFF9E7', '#EFE3C6', 1);
+    text(fitText('♡ ' + wishText(inc.id), 260, 11.5), 187, 289, 11.5, C.ink, 'center', 'bold');
+    text(inc.lit ? '你已经帮 TA 点亮过啦' : '点一下「点亮」，把这份心意寄回去', 187, 324, 9.5, inc.lit ? '#597A5C' : C.ink2, 'center');
+    drawButton(44, 344, 138, 36, inc.lit ? '✓ 已点亮' : '✦ 点亮心愿', inc.lit ? '#E2F0DC' : C.pink, inc.lit ? '#597A5C' : '#FFFFFF', 11.5, function () { lightWish(); });
+    drawButton(194, 344, 137, 36, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'wishLit') {
+    drawOverlayTitle('心愿被点亮啦', cap.name + ' 的主人帮你点亮了', 180);
+    drawMushroom(187, 232, 0.44, cap, t, { mood: 'happy' });
+    fillRR(44, 268, 287, 42, 14, '#FFF9E7', '#EFE3C6', 1);
+    text(fitText('✦ ' + (inc.text || wishText(inc.id)), 260, 11.5), 187, 289, 11.5, C.ink, 'center', 'bold');
+    text(inc.isNew ? '已收到这份点亮' + (inc.lit > 0 ? ' · 共 ' + inc.lit + ' 位朋友点亮' : '') : '这份点亮之前已经收过啦', 187, 324, 9.5, inc.isNew ? '#B88A38' : C.ink2, 'center');
+    drawButton(44, 344, 138, 36, '✦ 也去看看', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openWishPanel(); });
+    drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
   } else if (inc.kind === 'termcard') {
     drawOverlayTitle('朋友寄来的节气卡', (inc.name || '节气') + ' · ' + (inc.line || ''), 180);
     drawMushroom(187, 230, 0.44, cap, t, { mood: 'happy' });
@@ -3685,6 +4141,8 @@ function drawPanels(t) {
   else if (ui.panel === 'termcard') drawTermCardPanel(t);
   else if (ui.panel === 'tasks') drawTasksPanel(t);
   else if (ui.panel === 'exchange') drawExchangePanel(t);
+  else if (ui.panel === 'coop') drawCoopPanel(t);
+  else if (ui.panel === 'wish') drawWishPanel(t);
   else closeOtherPanels();
 }
 
@@ -3826,7 +4284,7 @@ WX.onTouchEnd(function (e) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || ''].join('|');
 }
 function friendSceneHint(scene, capId) {
   var cap = capById(gapCapFallback(capId));
@@ -3868,6 +4326,14 @@ function handleLaunchQuery(q) {
     openExchangeIncoming(q);
   } else if (scene === 'exchangeDone') {
     receiveExchangeDone(q);
+  } else if (scene === 'coop') {
+    openCoopIncoming(q);
+  } else if (scene === 'coopJoin') {
+    receiveCoopJoin(q);
+  } else if (scene === 'wish') {
+    receiveWish(q);
+  } else if (scene === 'wishLit') {
+    receiveWishLit(q);
   } else if (scene === 'letter' || scene === 'letterReply') {
     ui.tab = 'home';
     receiveLetter(q, scene === 'letterReply');

@@ -9,6 +9,10 @@ var CAP_NAMES = {
   red: '莓果菇', blue: '晴空菇', purple: '薰衣菇', yellow: '奶黄菇',
   green: '苔苔菇', pink: '桃桃菇', star: '星夜菇'
 };
+var WISHES = {
+  sun: '想晒太阳', night: '想听一句晚安', dinner: '想有人陪吃晚饭',
+  sunset: '想去看日落', pinecone: '想收到小松果', rest: '想安静发呆'
+};
 var EVENTS = [
   '捡到一片银杏叶', '小松鼠来串门', '云朵像棉花糖', '风带来了咖啡香',
   '遇见一只慢吞吞的蜗牛', '雨停了，地上有小水洼', '口袋里多了一颗小石子',
@@ -78,9 +82,13 @@ function todayLine(today, day) {
   var extra = '';
   if (today.m) extra += ' · ' + today.m;
   if (today.v && CAP_NAMES[today.v]) extra += ' · 来客 ' + CAP_NAMES[today.v];
-  if (today.a) return '答：' + String(today.a).slice(0, 12) + extra;
+  var wishLine = '';
+  if (today.w && WISHES[today.w]) {
+    wishLine = ' · ♡ ' + WISHES[today.w] + (today.wl > 0 ? '（' + today.wl + ' 人点亮）' : '');
+  }
+  if (today.a) return '答：' + String(today.a).slice(0, 12) + extra + wishLine;
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
-  return '今天在' + capName + extra + ' · ' + ev;
+  return '今天在' + capName + extra + ' · ' + ev + wishLine;
 }
 function isPoked(i) {
   var p = layout && layout.poked;
