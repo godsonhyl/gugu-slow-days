@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-「一日一菇 · 小菇的慢日子」— a WeChat Mini Game (小游戏) drawn entirely with Canvas 2D, no bitmaps or audio. Nearly all logic lives in one ~9500-line file, `game.js`. The repository also ships a WeChat Mini Program shell (`app.js` + `pages/index/*`) that boots the same `game.js` so it can run in cloud previews where `compileType` is `miniprogram`.
+「一日一菇 · 小菇的慢日子」— a WeChat Mini Game (小游戏) drawn entirely with Canvas 2D, no bitmaps or audio. Nearly all logic lives in one ~9800-line file, `game.js`. The repository also ships a WeChat Mini Program shell (`app.js` + `pages/index/*`) that boots the same `game.js` so it can run in cloud previews where `compileType` is `miniprogram`.
 
 ## Commands
 
