@@ -3204,6 +3204,7 @@ function drawLetterComposePanel(t) {
 
 function drawWallPanel(t) {
   var g = wallGeom();
+  var myAns = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
   drawDim(0.36);
   if (openCtx && sharedCanvas && sharedCanvas.width > 0 && sharedCanvas.height > 0) {
     requestWall(false);
@@ -3215,18 +3216,16 @@ function drawWallPanel(t) {
   } else {
     drawCardBox(g.x, g.y, g.w, g.h);
     drawOverlayTitle('今日同题墙', '同一天，所有好友回答同一个问题', g.y + 30);
-    drawTextLines('问：' + dailyQuestion(), g.x + 18, g.y + 82, g.w - 36, 12, C.ink, 18, 'center', 'bold');
-    var myAns = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+    drawTextLines('问：' + dailyQuestion(), g.x + g.w / 2, g.y + 82, g.w - 36, 12, C.ink, 18, 'center', 'bold');
     if (myAns) {
       fillRR(g.x + 24, g.y + 132, g.w - 48, 56, 14, '#FBF4E8', '#EADCC8', 1);
-      drawTextLines('我的回答：「' + myAns + '」', g.x + 36, g.y + 160, g.w - 72, 11, '#8A745F', 16, 'center');
+      drawTextLines('我的回答：「' + myAns + '」', g.x + g.w / 2, g.y + 160, g.w - 72, 11, '#8A745F', 16, 'center');
     } else {
       text('你还没回答今天的问题', g.x + g.w / 2, g.y + 150, 11, C.ink2, 'center');
     }
     text('真机可看到好友们的回答', g.x + g.w / 2, g.y + g.h - 30, 10, C.ink2, 'center');
   }
   var btnY = g.y + g.h + 10;
-  var myAns = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
   drawButton(30, btnY, 150, 36, myAns ? '✎ 改一改答案' : '✎ 我也答一句', C.pink, '#FFFFFF', 12, function () {
     closeOtherPanels();
     openAnswer();
