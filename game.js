@@ -91,6 +91,14 @@ var PHOTO_SPOTS = [
   { id: 'forest',  name: '松果森林', unlock: '松果' }
 ];
 
+// 日常天气：同一天所有设备一致（weatherOf 按日期哈希），叠加在场景/节气氛围之上
+var WEATHER = [
+  { k: 'sunny', g: '☀', name: '晴',   line: '阳光正好，晒得暖乎乎' },
+  { k: 'cloud', g: '☁', name: '多云', line: '云朵懒懒地飘过去' },
+  { k: 'rain',  g: '☂', name: '小雨', line: '雨声是轻轻的伴奏' },
+  { k: 'fog',   g: '≋', name: '雾',   line: '雾蒙蒙的，慢一点' }
+];
+
 var QUICK_NOTES = [
   '今天也要慢慢来呀',
   '午饭吃了什么？',
@@ -2926,6 +2934,14 @@ function compatOf(a, b, day) {
   var pair = a < b ? (a + '|' + b) : (b + '|' + a);
   return 60 + (hashStr(pair + '|' + (day || todayKey())) % 41);
 }
+// 日常天气：加权池 4:3:2:1（晴/多云/小雨/雾），按日期哈希选取，同一天全设备一致
+var WEATHER_POOL = ['sunny', 'sunny', 'sunny', 'sunny', 'cloud', 'cloud', 'cloud', 'rain', 'rain', 'fog'];
+function weatherOf(day) {
+  var k = WEATHER_POOL[hashStr('weather|' + (day || todayKey())) % WEATHER_POOL.length];
+  for (var i = 0; i < WEATHER.length; i++) if (WEATHER[i].k === k) return WEATHER[i];
+  return WEATHER[0];
+}
+function todayWeather() { return weatherOf(todayKey()); }
 function newId(prefix) {
   return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
 }
@@ -4829,6 +4845,73 @@ function drawFlowers(x0, x1, yTop, yBot, seed) {
     ctx.beginPath(); ctx.arc(fx, fy, 1.2, 0, Math.PI * 2); ctx.fill();
   }
 }
+// 日常天气氛围：全部按 (wk,x,y,w,h,t) 纯函数推算，无持久状态，自适应任意场景尺寸
+function drawWeatherFx(wk, x, y, w, h, t) {
+  if (!wk) return;
+  var groundY = y + h * 0.72;
+  if (wk.k === 'sunny') {
+    ctx.fillStyle = 'rgba(255,214,140,0.10)';
+    ctx.fillRect(x, y, w, h);
+    for (var i = 0; i < 3; i++) {
+      var s1 = randBy(i * 9 + 3), s2 = randBy(i * 7 + 11);
+      var gx = x + ((s1 * w + t * (10 + i * 6)) % (w + 60)) - 30;
+      var gy = y + h * (0.16 + 0.3 * i) + Math.sin(t * 0.7 + i) * 6;
+      ctx.globalAlpha = 0.10 + 0.06 * Math.abs(Math.sin(t * 1.3 + i * 2));
+      ctx.fillStyle = '#FFE9A8';
+      ctx.beginPath(); ctx.arc(gx, gy, 14 + s2 * 12, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (wk.k === 'cloud') {
+    ctx.fillStyle = 'rgba(190,200,214,0.10)';
+    ctx.fillRect(x, y, w, h);
+    for (var ci = 0; ci < 3; ci++) {
+      var cs = 0.5 + randBy(ci * 13 + 5) * 0.6;
+      var cxw = x + ((randBy(ci * 3 + 2) * (w + 140) + t * (6 + ci * 4)) % (w + 140)) - 70;
+      var cyw = y + h * (0.12 + 0.2 * ci) + Math.sin(t * 0.4 + ci) * 4;
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#FFFDF8';
+      ctx.beginPath();
+      ctx.arc(cxw - 20 * cs, cyw + 4 * cs, 15 * cs, 0, Math.PI * 2);
+      ctx.arc(cxw, cyw - 4 * cs, 21 * cs, 0, Math.PI * 2);
+      ctx.arc(cxw + 22 * cs, cyw + 4 * cs, 15 * cs, 0, Math.PI * 2);
+      ctx.rect(cxw - 22 * cs, cyw + 4 * cs, 46 * cs, 15 * cs);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (wk.k === 'rain') {
+    ctx.fillStyle = 'rgba(120,140,158,0.14)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1;
+    for (var ri = 0; ri < 14; ri++) {
+      var rxw = x + randBy(ri * 5 + 17) * w;
+      var ryw = y + ((randBy(ri * 3 + 4) * h + t * 70) % h);
+      ctx.beginPath(); ctx.moveTo(rxw, ryw); ctx.lineTo(rxw - 2.5, ryw + 8); ctx.stroke();
+    }
+    for (var rp = 0; rp < 3; rp++) {
+      var pxw = x + randBy(rp * 11 + 41) * w;
+      var ripple = (t * 0.9 + rp * 0.37) % 1;
+      if (ripple < 0.6) {
+        ctx.globalAlpha = 0.5 * (1 - ripple / 0.6);
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.beginPath(); ctx.ellipse(pxw, groundY + 6 + rp * 10, 10 + ripple * 26, 2.5 + ripple * 5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  } else if (wk.k === 'fog') {
+    ctx.fillStyle = 'rgba(236,240,244,0.14)';
+    ctx.fillRect(x, y, w, h);
+    for (var fi = 0; fi < 2; fi++) {
+      var fw = w * (0.75 + randBy(fi * 7 + 9) * 0.5);
+      var fxw = x + ((Math.sin(t * 0.12 + fi * 2) * 0.5 + 0.5) * (w - fw * 0.5) + (fi ? fw * 0.25 : 0));
+      var fyw = y + h * (fi ? 0.5 : 0.24);
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#FFFFFF';
+      fillRR(fxw, fyw, fw, h * 0.2, h * 0.1, '#FFFFFF');
+      ctx.globalAlpha = 1;
+    }
+  }
+}
 
 function drawScene(x, y, w, h, scene, t) {
   ctx.save();
@@ -4979,6 +5062,8 @@ function drawScene(x, y, w, h, scene, t) {
       ctx.beginPath(); ctx.ellipse(bfx + 3 * flap, bfy, 4 * flap + 1, 5, 0.3, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // 日常天气氛围：同一天全设备一致，叠在场景/节气氛围上（只画大场景，避免缩略图过密）
+  if (w >= 200) drawWeatherFx(todayWeather(), x, y, w, h, t);
   // 菇窝装修：已摆放的小物件画在场景最上层（clip 之后、描边之前；小图不画避免拥挤）
   if (w >= 200) drawDecoLayer(x, y, w, h, t);
   ctx.restore();
@@ -5460,6 +5545,13 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   text(fitText(moodState.label, 50, 11), 153, cardY + 24, 11, C.ink2, 'center');
   fillRR(277, cardY + 12, 70, 24, 12, 'rgba(255,253,249,0.88)');
   text(cap.name, 312, cardY + 24, 11, C.ink, 'center', 'bold');
+  // 天气牌：当天天气（同一天全设备一致），宽度按实际文字计算
+  var wt = todayWeather();
+  ctx.font = 'normal 11px ' + FONT;
+  var wtTxt = wt.g + ' ' + wt.name;
+  var wtW = clamp(ctx.measureText(wtTxt).width + 14, 40, 60);
+  fillRR(189, cardY + 12, wtW, 24, 12, 'rgba(255,253,249,0.75)');
+  text(wtTxt, 189 + wtW / 2, cardY + 24, 11, C.ink2, 'center');
   var ev = lifeEvent(daySeed);
   fillRR(28, cardY + 42, 118, 20, 10, 'rgba(255,253,249,0.92)');
   text(fitText('✦ ' + ev.title, 104, 9.5), 35, cardY + 52, 9.5, '#7A6353');
@@ -5491,6 +5583,8 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
              slot.scene === 'night' ? 'blanket' :
              cap.rare ? 'star' : (si % 3 === 0 ? 'note' : '');
   if (!prop && unreadLetters() > 0) prop = 'mail';
+  // 小雨天彩蛋：没有道具的小菇会自己撑一把小花伞（不覆盖既有道具/场景道具）
+  if (!prop && todayWeather().k === 'rain') prop = 'umbrella';
   var idlePhase = (t / IDLE_PERIOD) % 1;
   drawMushroom(mx, my, ms, cap, t, wearOpts({
     prop: prop, mood: moodState.face, idle: idleAct.k, idlePhase: idlePhase,
