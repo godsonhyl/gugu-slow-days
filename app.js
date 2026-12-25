@@ -140,7 +140,7 @@
     'getSystemInfoSync', 'getStorageSync', 'setStorageSync', 'showModal', 'showToast',
     'showShareMenu', 'createRewardedVideoAd', 'getLaunchOptionsSync', 'onShow',
     'getOpenDataContext', 'setUserCloudStorage',
-    'saveImageToPhotosAlbum', 'showShareImageMenu'
+    'saveImageToPhotosAlbum', 'showShareImageMenu', 'scanCode'
   ];
   bridge.makeWX = function (native) {
     var o = {};

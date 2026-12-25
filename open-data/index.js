@@ -19,6 +19,12 @@ var EVENTS = [
   '路灯一盏盏亮起来', '晒到了最软的一缕光', '听见远处有人吹口哨',
   '花盆里冒出了新芽', '今天的月亮很圆'
 ];
+var CHALLENGES = {
+  sunset: '去看一次日落', water: '好好喝一杯水', stretch: '伸一个大懒腰',
+  thanks: '对一个人说谢谢', walk: '出门走一小圈', photo: '拍一张天空',
+  rest: '安静坐五分钟', msg: '给朋友发一句晚安', tidy: '收拾一小块地方',
+  smile: '对着镜子笑一下'
+};
 
 function rr(x, y, w, h, r) {
   w = Math.max(0, w); h = Math.max(0, h);
@@ -86,9 +92,12 @@ function todayLine(today, day) {
   if (today.w && WISHES[today.w]) {
     wishLine = ' · ♡ ' + WISHES[today.w] + (today.wl > 0 ? '（' + today.wl + ' 人点亮）' : '');
   }
-  if (today.a) return '答：' + String(today.a).slice(0, 12) + extra + wishLine;
+  var titleLine = today.t ? ' · ✦ ' + String(today.t) : '';
+  if (today.a) return '答：' + String(today.a).slice(0, 12) + extra + titleLine + wishLine;
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
-  return '今天在' + capName + extra + ' · ' + ev + wishLine;
+  var chName = today.ch && CHALLENGES[today.ch];
+  var chLine = chName ? ' · 挑战 ' + chName : '';
+  return '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wishLine;
 }
 function isPoked(i) {
   var p = layout && layout.poked;
@@ -192,6 +201,8 @@ function drawWall(list) {
     if (row.isMe) {
       fillRR(x + w - 50, ry + 7, 26, 14, 7, '#F8E9E1');
       text('我', x + w - 37, ry + 14, 8.5, '#B06D5F', 'center', 'bold');
+    } else if (row.today && row.today.t) {
+      text(fitText('✦ ' + String(row.today.t), 120, 8.5), x + w - 28, ry + 14, 8.5, '#B06D5F', 'right', 'bold');
     } else if (row.today && row.today.c && CAP_NAMES[row.today.c]) {
       text(CAP_NAMES[row.today.c], x + w - 28, ry + 14, 8.5, '#B8A493', 'right');
     }
