@@ -59,6 +59,19 @@ var CAPS = [
   { id: 'star',   name: '星夜菇', hat: '#70699F', spot: '#F9E8B8', trait: '收集星星', scene: 'night',   weight: 2,  desc: '隐藏款 · 只在很安静的夜里把星星装进口袋', rare: true }
 ];
 
+// ---------- 每款性格口吻（round 13）----------
+// p=语气词；pet=摸菇台词池（≥3 条）；reply=回信前缀池（≥1 条）。
+// 兜底用 blue（最通用）。文案保持软软的、和性格搭，别用现代语法。
+var CAP_TONES = {
+  red:    { p: '哎呀', pet: ['灶上还炖着汤呢，闻闻～','又来摸啦，小心烫哦','哼哼，帽尖都冒热气啦','汤又咕嘟了一下，给你尝尝'], reply: ['嗯嗯，','好好，'] },
+  blue:   { p: '嗯',   pet: ['云又少了一朵，你数的吗～','风轻轻的，你也轻一点啦','嗯～散步散步，一起走嘛','帽尖挂着一点风，给你'], reply: ['嗯～','啊，'] },
+  purple: { p: '诶',   pet: ['看海看到你啦～','风停了一下，是你摸的吗','诶…帽尖的风被你拂掉了','海又慢了一拍，像你一样'], reply: ['诶…','嗯，'] },
+  yellow: { p: '暖暖', pet: ['晒到最后一缕光啦～','暖烘烘的，你也来晒吗','追着光搬家，你也跟上呀','帽尖暖烘烘，分你一点'], reply: ['暖暖的，','呀，'] },
+  green:  { p: '嘿',   pet: ['翻到一块怪石头，给你看！','树影里有东西，快来','嘿！又发现一个松果～','嘘——小松鼠在那边呢'], reply: ['嘿！','哦哦，'] },
+  pink:   { p: '轻轻', pet: ['把这句话折好啦～','小纸条又多一张，给你','轻轻的，你也轻轻回嘛','我把这一刻折成小纸条了'], reply: ['轻轻，','嗯，'] },
+  star:   { p: '…',    pet: ['把星星装进口袋了～','很安静，你也安静听嘛','…今天又收到一颗星','嘘，星星在睡觉呢'], reply: ['…','嗯，'] }
+};
+
 // ---------- 时段 ----------
 var SLOTS = [
   { h: 6,  name: '暖阳初醒', act: '伸了个懒腰，帽尖还挂着露水', mood: '困乎乎', mKey: 'sleepy', scene: 'morning' },
@@ -3145,6 +3158,18 @@ function capById(id) {
   for (var i = 0; i < CAPS.length; i++) if (CAPS[i].id === id) return CAPS[i];
   return CAPS[0];
 }
+// 当前小菇的口吻（兜底 blue）；capId 可传 id 字符串或 cap 对象
+function capTone(capId) {
+  var id = (capId && capId.id) ? capId.id : capId;
+  return CAP_TONES[id] || CAP_TONES.blue;
+}
+// 摸菇台词：按 cap + 当天 + petCount 确定性选一条，同天同次序一致
+function petLine(cap) {
+  var t = capTone((cap && cap.id) ? cap.id : (state && state.active) || 'blue');
+  var pool = t.pet;
+  var pc = (state && state.petCount) || 0;
+  return pool[hashStr('pet|' + todayKey() + '|' + pc) % pool.length];
+}
 function rr(x, y, w, h, r) {
   w = Math.max(0, w); h = Math.max(0, h);
   r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -5775,7 +5800,7 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   text(wtTxt, 189 + wtW / 2, cardY + 24, 11, C.ink2, 'center');
   var ev = lifeEvent(daySeed);
   fillRR(28, cardY + 42, 118, 20, 10, 'rgba(255,253,249,0.92)');
-  text(fitText('✦ ' + ev.title, 104, 9.5), 35, cardY + 52, 9.5, '#7A6353');
+  text(fitText('✦ ' + capTone(cap).p + '，' + ev.title, 104, 9.5), 35, cardY + 52, 9.5, '#7A6353');
   // 节气/节日胶囊（同一天所有设备一致）
   var tm = termFor();
   if (tm) {
@@ -5871,7 +5896,7 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
           pushMoment('亲近度升到「' + after.name + '」', after.word, state.active || 'blue', 'bond', { bond: after.name });
         }
       } else {
-        showToast(PET_LINES[state.petCount % PET_LINES.length] + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
+        showToast(petLine(cap) + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
       }
     });
     // 标记该热点为小菇热点（用于长按抱抱 / 拖拽拎起的识别）
@@ -6249,12 +6274,19 @@ function drawBlind(t) {
 
 // ---------- 便签墙 ----------
 function replyFor(msg) {
-  if (msg.indexOf('吃') >= 0 || msg.indexOf('饼干') >= 0) return '分我一小口好不好？我会慢慢嚼，不急。';
-  if (msg.indexOf('雨') >= 0 || msg.indexOf('天') >= 0) return '我把小伞放在门边了，晴天雨天都等你。';
-  if (msg.indexOf('累') >= 0 || msg.indexOf('抱') >= 0) return '那就靠一会儿吧，我不说话，陪着你就好。';
-  if (msg.indexOf('晚安') >= 0) return '晚安呀，我把星星叠好放在你枕边了。';
+  if (msg.indexOf('吃') >= 0 || msg.indexOf('饼干') >= 0) return capReplyPrefix() + '分我一小口好不好？我会慢慢嚼，不急。';
+  if (msg.indexOf('雨') >= 0 || msg.indexOf('天') >= 0) return capReplyPrefix() + '我把小伞放在门边了，晴天雨天都等你。';
+  if (msg.indexOf('累') >= 0 || msg.indexOf('抱') >= 0) return capReplyPrefix() + '那就靠一会儿吧，我不说话，陪着你就好。';
+  if (msg.indexOf('晚安') >= 0) return capReplyPrefix() + '晚安呀，我把星星叠好放在你枕边了。';
   var seed = hashStr(msg + todayKey());
-  return REPLY_POOL[seed % REPLY_POOL.length];
+  return capReplyPrefix(msg) + REPLY_POOL[seed % REPLY_POOL.length];
+}
+// 回信前缀：按当前小菇口吻 + 当天 + 原文确定性取；兜底 blue
+function capReplyPrefix(msg) {
+  var t = capTone(state && state.active || 'blue');
+  var pool = t.reply;
+  var seed = hashStr('reply|' + todayKey() + '|' + (msg || ''));
+  return pool[seed % pool.length];
 }
 function noteLimit() {
   // 每天固定 3 张，当天看过一次激励视频则 +1（adNoteUsed 每日重置，不随历史累计）
