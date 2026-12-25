@@ -3060,6 +3060,68 @@ function weeklyReport() {
     total: pets + notes + photos + draws, daysCount: daysTogether()
   };
 }
+// 本周高光：扫本周 7 天 dailyStats，找单日单值最高的那项；全 0 兜底「N 件小事」
+// 同一周所有设备一致：用 hashStr('wkhl|'+weekKey()) 在同分候选里 tie-break
+function weekHighlight() {
+  var wk = weekKey();
+  var keys = [];
+  for (var k in (state.dailyStats || {})) if (k >= wk && k <= todayKey()) keys.push(k);
+  var KIND_LABEL = { pets: '陪了它', notes: '写了便签', photos: '拍了合影', draws: '抽了盲盒' };
+  var KIND_UNIT = { pets: '次', notes: '张', photos: '张', draws: '次' };
+  var best = { kind: '', day: '', val: 0 };
+  var ties = [];
+  for (var i = 0; i < keys.length; i++) {
+    var s = state.dailyStats[keys[i]] || {};
+    var kd = ['pets', 'notes', 'photos', 'draws'];
+    for (var j = 0; j < kd.length; j++) {
+      var v = s[kd[j]] || 0;
+      if (v > best.val) { best = { kind: kd[j], day: keys[i], val: v }; ties = [{ kind: kd[j], day: keys[i], val: v }]; }
+      else if (v === best.val && v > 0) ties.push({ kind: kd[j], day: keys[i], val: v });
+    }
+  }
+  var capId = state.active || (state.owned[0] && state.owned[0].cap) || 'blue';
+  if (best.val <= 0) {
+    // 全 0 兜底：本周累计「N 件小事」
+    var total = 0;
+    for (var t = 0; t < keys.length; t++) {
+      var st = state.dailyStats[keys[t]] || {};
+      total += (st.pets || 0) + (st.notes || 0) + (st.photos || 0) + (st.draws || 0);
+    }
+    if (total <= 0) total = 1;
+    return { title: '这周一起慢慢过了 ' + total + ' 件小事', line: '不急，一件一件慢慢来', cap: capId, kind: 'idle' };
+  }
+  // tie-break：同分时按 hashStr('wkhl|'+weekKey()) 选
+  var pick = ties[hashStr('wkhl|' + wk) % ties.length];
+  // 星期几
+  var pp = String(pick.day).split('-');
+  var d0 = new Date(parseInt(pp[0], 10), parseInt(pp[1], 10) - 1, parseInt(pp[2], 10));
+  var wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d0.getDay()];
+  var label = KIND_LABEL[pick.kind] || '过了';
+  var unit = KIND_UNIT[pick.kind] || '次';
+  return {
+    title: wd + label + ' ' + pick.val + ' ' + unit,
+    line: '这一天，慢慢过得很用心',
+    cap: capId, kind: pick.kind
+  };
+}
+// 本月最暖回信：扫本月（当月 1 日到今天）state.letters，挑有 reply 的信
+// hashStr('mwl|'+monthKey()) 决定挑最近还是最早，让本月内容稳定
+function monthWarmLetter() {
+  if (!Array.isArray(state.letters) || !state.letters.length) return null;
+  var mk = monthKey();
+  var cands = [];
+  for (var i = 0; i < state.letters.length; i++) {
+    var l = state.letters[i];
+    if (!l || !l.reply) continue;
+    var ld = String(l.d || '');
+    if (ld.slice(0, 7) === mk) cands.push(l);
+  }
+  if (!cands.length) return null;
+  // hashStr('mwl|'+monthKey()) 偶数取最近，奇数取最早
+  var useLatest = (hashStr('mwl|' + mk) % 2 === 0);
+  var pick = useLatest ? cands[0] : cands[cands.length - 1];
+  return { msg: pick.msg || '', reply: pick.reply || '', cap: pick.cap || (state.active || 'blue'), day: pick.d || todayKey(), id: pick.id || '' };
+}
 // 本周（周一到现在）慢活步数，供周榜与年度报告使用
 function weekStats7() {
   var wk = weekKey();
@@ -8418,7 +8480,7 @@ function drawPosterPanel(t) {
 function drawReportPanel(t) {
   var r = weeklyReport();
   drawDim(0.36);
-  drawCardBox(20, 118, 335, 400);
+  drawCardBox(20, 118, 335, 410);
   drawOverlayTitle('本周慢日子周报', '和 ' + capById(state.active || 'blue').name + ' 一起走过', 148);
   var cx = 48, cy = 210, cw = 279, ch = 120;
   var maxV = 1;
@@ -8442,6 +8504,44 @@ function drawReportPanel(t) {
   drawButton(242, 408, 102, 34, '✦ 月度手账', '#FFF3DC', '#8A6A3C', 11, function () { openMonthPoster(); });
   drawButton(242, 446, 102, 28, '✦ 年度报告', '#F8E9E1', '#B06D5F', 10.5, function () { openYearPoster(); });
   drawOverlayClose(484, function () { closeOtherPanels(); });
+  // 慢生活回顾：两张软卡片（本周高光 + 本月最暖回信）
+  drawReviewCards(t);
+}
+// 慢生活回顾卡片：本周高光 + 本月最暖回信，复用 report/letter 分享
+// 短屏整体上移，保证 close 按钮与两张卡片都落在可视区（卡片区总高 ~146）
+function drawReviewCards(t) {
+  var y0 = H - 204 < 530 ? H - 204 : 530;
+  // 标题分隔
+  text('慢生活回顾', 30, y0, 11, C.ink, 'left', 'bold');
+  fillRR(28, y0 + 8, 319, 1, 1, '#F0E5D8');
+  // 本周高光卡片
+  var hl = weekHighlight();
+  var hlY = y0 + 16;
+  fillRR(28, hlY, 319, 58, 12, '#FFF9F0', '#F0E0CC', 1);
+  drawMushroom(64, hlY + 34, 0.4, capById(hl.cap || 'blue'), t, wearOpts({ mood: 'happy' }));
+  text('本周高光', 110, hlY + 16, 10.5, '#B06D5F', 'left', 'bold');
+  text(fitText(hl.title, 175, 12), 110, hlY + 32, 12, C.ink, 'left', 'bold');
+  text(fitText(hl.line, 175, 10), 110, hlY + 48, 10, C.ink2, 'left');
+  drawButton(280, hlY + 28, 56, 22, '✦ 晒', C.pink, '#FFFFFF', 10, function () {
+    doShare('report', { n: weeklyReport().total, highlight: hl.title });
+  });
+  // 本月最暖回信卡片
+  var ml = monthWarmLetter();
+  var mlY = hlY + 66;
+  fillRR(28, mlY, 319, 58, 12, '#F4F8EC', '#D9E6D2', 1);
+  text('本月最暖回信', 42, mlY + 16, 10.5, '#597A5C', 'left', 'bold');
+  if (ml) {
+    var dayShort = String(ml.day).slice(5).replace('-', '/');
+    text(fitText(dayShort + ' · ' + ml.reply, 175, 12), 42, mlY + 32, 12, C.ink, 'left', 'bold');
+    text(fitText('你写的：' + ml.msg, 175, 10), 42, mlY + 48, 10, C.ink2, 'left');
+    drawButton(280, mlY + 28, 56, 22, '✦ 晒', '#EAF1E5', '#597A5C', 10, function () {
+      doShare('letter', { msg: ml.msg, highlight: ml.reply });
+    });
+  } else {
+    text(fitText('这个月还没收到回信～', 175, 12), 42, mlY + 34, 12, C.ink2, 'left');
+    text(fitText('给它写一张小纸条吧', 175, 10), 42, mlY + 50, 10, C.ink2, 'left');
+    drawButton(280, mlY + 28, 56, 22, '✉ 写', '#EFE4D6', C.ink, 10, function () { openMailbox(); });
+  }
 }
 
 function drawAnsweredPanel(t) {
