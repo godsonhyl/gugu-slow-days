@@ -125,8 +125,12 @@ function drawBoard(list) {
   ctx.translate(0, layout.TOP);
   var x = 16, y = layout.rankY, w = 343, h = layout.rankH;
   fillRR(x, y, w, h, 18, '#FFFDF9', '#EBDFD1', 1);
-  text('好友菇窝榜', x + 14, y + 22, 12, '#4A3B32', 'left', 'bold');
-  text('今天的小日子与收集进度', x + w - 14, y + 22, 9.5, '#8B786B', 'right');
+  // 榜单三模式标题与副标题
+  var mode = layout.rankMode || 'collect';
+  var titleText = mode === 'days' ? '好友相伴榜' : (mode === 'week' ? '本周慢活榜' : '好友菇窝榜');
+  var subText = mode === 'days' ? '相伴日子长，慢慢走最稳' : (mode === 'week' ? '这周在慢慢走的日子' : '今天的小日子与收集进度');
+  text(titleText, x + 14, y + 22, 12, '#4A3B32', 'left', 'bold');
+  text(subText, x + w - 14, y + 22, 9.5, '#8B786B', 'right');
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x + 14, y + 38); ctx.lineTo(x + w - 14, y + 38); ctx.stroke();
 
@@ -156,7 +160,13 @@ function drawBoard(list) {
     ctx.beginPath(); ctx.arc(x + 62, ry + 19, 14, 0, Math.PI * 2); ctx.fill();
     text(dispName.slice(0, 1), x + 62, ry + 19, 11.5, '#FFFDF9', 'center', 'bold');
     text(fitText(dispName, 140, 11.5), x + 84, ry + 14, 11.5, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
-    text('收集 ' + row.score + ' 分', x + 84, ry + 31, 9, '#9A8574');
+    // 榜单三模式下行的数值文案
+    var rankValText = mode === 'days'
+      ? '相伴 ' + (row.today && row.today.dt ? row.today.dt : 0) + ' 天'
+      : mode === 'week'
+      ? '本周 ' + (row.today && row.today.wk ? row.today.wk : 0) + ' 步'
+      : '收集 ' + row.score + ' 分';
+    text(rankValText, x + 84, ry + 31, 9, '#9A8574');
     if (row.isMe) {
       fillRR(x + w - 54, ry + 6, 38, 17, 8, '#F8E9E1');
       text('我', x + w - 35, ry + 15, 9.5, '#B06D5F', 'center', 'bold');
@@ -263,7 +273,17 @@ function fetchFriends() {
         nickName: '我', score: layout.score || 0, isMe: true,
         today: layout.today || null
       });
-      arr.sort(function (a, b) { return b.score - a.score; });
+      // 榜单三模式：collect=收集分(默认) / days=相伴天数 / week=本周慢活步数
+      var mode = layout.rankMode || 'collect';
+      arr.sort(function (a, b) {
+        var av = mode === 'days' ? (a.today && a.today.dt ? a.today.dt : 0)
+                : mode === 'week' ? (a.today && a.today.wk ? a.today.wk : 0)
+                : (a.score || 0);
+        var bv = mode === 'days' ? (b.today && b.today.dt ? b.today.dt : 0)
+                : mode === 'week' ? (b.today && b.today.wk ? b.today.wk : 0)
+                : (b.score || 0);
+        return bv - av;
+      });
       if (layout.mode === 'wall') drawWall(arr);
       else drawBoard(arr);
     },

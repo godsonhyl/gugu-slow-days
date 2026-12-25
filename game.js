@@ -4090,6 +4090,7 @@ function requestRank(force) {
       day: todayKey(),
       TOP: TOP, K: K, dpr: dpr, H: H, W: W, navH: navH,
       rankY: 128, rankH: Math.max(220, H - navH - 142),
+      rankMode: ui.rankMode || 'collect',
       poked: state.pokeDay === todayKey() ? state.pokedRows : [],
       pixelW: canvas.width, pixelH: canvas.height
     });
@@ -4218,6 +4219,7 @@ dailyRefresh();
 var ui = {
   tab: 'home',
   albumTab: 'caps',
+  rankMode: 'collect',
   slotOverride: -1,
   boxPhase: 'idle', // idle | shake | reveal
   boxTimer: 0,
@@ -5466,7 +5468,23 @@ function drawAlbum(t) {
     var rh = Math.max(220, H - navH - y - 14);
     fillRR(16, y, 343, rh, 18, C.paper, C.line, 1);
     text('好友菇窝榜', 30, y + 22, 12, C.ink, 'left', 'bold');
-    text('按收集进度排一排', 345, y + 22, 10, C.ink2, 'right');
+    // 榜单模式切换：收集榜 / 相伴榜 / 本周慢活榜
+    var modes = [
+      { k: 'collect', label: '收集' },
+      { k: 'days', label: '相伴' },
+      { k: 'week', label: '本周' }
+    ];
+    for (var mi = 0; mi < modes.length; mi++) {
+      var mx = 200 + mi * 50;
+      var mOn = (ui.rankMode || 'collect') === modes[mi].k;
+      fillRR(mx, y + 10, 44, 22, 11, mOn ? C.pink : '#FFF9E7', mOn ? C.pink : C.line, 1);
+      text(modes[mi].label, mx + 22, y + 21, 10, mOn ? '#FFFFFF' : C.ink2, 'center', mOn ? 'bold' : 'normal');
+      (function (mk) { addHot(mx, y + 10, 44, 22, function () {
+        ui.rankMode = mk;
+        reportScore(true);
+        requestRank(true);
+      }); })(modes[mi].k);
+    }
     ctx.strokeStyle = C.line; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(30, y + 40); ctx.lineTo(345, y + 40); ctx.stroke();
     fillRR(30, y + 52, 24, 24, 8, '#F5D98B');
@@ -5474,8 +5492,10 @@ function drawAlbum(t) {
     ctx.fillStyle = C.pink;
     ctx.beginPath(); ctx.arc(78, y + 64, 15, 0, Math.PI * 2); ctx.fill();
     text('我', 78, y + 64, 12, '#FFFDF9', 'center', 'bold');
+    var meLabel = (ui.rankMode || 'collect') === 'days' ? ('相伴 ' + daysTogether() + ' 天') :
+                  ((ui.rankMode || 'collect') === 'week' ? ('本周 ' + weekStats7() + ' 步') : ('收集 ' + scoreOf() + ' 分'));
     text('我', 102, y + 60, 11.5, C.ink, 'left', 'bold');
-    text('收集 ' + scoreOf() + ' 分', 102, y + 77, 9.5, C.ink2);
+    text(meLabel, 102, y + 77, 9.5, C.ink2);
     text('同玩好友榜单将在微信真机同步显示', 187, y + 126, 10.5, C.ink2, 'center');
     requestRank();
   }
