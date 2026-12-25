@@ -60,7 +60,7 @@ Layout uses a 375-wide logical coordinate system: `K = realW / 375`, `W = 375`, 
 - All visual style changes belong in `game.js` data tables and draw functions — no image assets are used (`assets/avatar-144.png` is only a placeholder avatar).
 - `state.adNoteBonus` was replaced by `state.adNoteUsed` in `noteLimit()` (`3 + (adNoteUsed >= 1 ? 1 : 0)`), so the daily note limit is capped at 4 and resets each day; do not reintroduce an unbounded accumulator.
 - `drawGiftPanel`/`drawVisitPanel` etc. read `ui.giftPayload`, `ui.compat`, `ui.quiz`; initialize fields in `ui` and clear `ui.milestone` in `closeOtherPanels()` so a dismissed milestone does not re-open.
-- Working tree files use CRLF line endings while `HEAD` blobs are LF; plain `git diff` therefore shows whole-file rewrites. Use `git diff --ignore-cr-at-eol` to see real changes, and preserve the existing line endings when editing.
+- Most working tree files use CRLF line endings while `HEAD` blobs are LF; plain `git diff` therefore shows whole-file rewrites. Use `git diff --ignore-cr-at-eol` to see real changes, and normalize/commit without CR so committed blobs stay LF (files already committed with LF, e.g. `game.js`, `app.js`, `open-data/index.js`, `README.md`, are now LF in the working tree too).
 - `docs/screenshots/` are documentation only; screenshot tooling is gitignored and not available in this checkout.
 
 ## Pre-release config to replace
