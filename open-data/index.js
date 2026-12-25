@@ -75,9 +75,18 @@ function todayLine(today, day) {
   if (!today || typeof today !== 'object') return '今天还没来晒小日子';
   if (day && today.d && today.d !== day) return '今天还没来晒小日子';
   var capName = CAP_NAMES[today.c] || '小菇';
-  if (today.a) return '答：' + String(today.a).slice(0, 12);
+  var extra = '';
+  if (today.m) extra += ' · ' + today.m;
+  if (today.v && CAP_NAMES[today.v]) extra += ' · 来客 ' + CAP_NAMES[today.v];
+  if (today.a) return '答：' + String(today.a).slice(0, 12) + extra;
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
-  return '今天在' + capName + ' · ' + ev;
+  return '今天在' + capName + extra + ' · ' + ev;
+}
+function isPoked(i) {
+  var p = layout && layout.poked;
+  if (!p || !p.length) return false;
+  for (var j = 0; j < p.length; j++) if (parseInt(p[j], 10) === i) return true;
+  return false;
 }
 function drawBoard(list) {
   if (!layout || !canvas.width || !canvas.height) return;
@@ -122,6 +131,9 @@ function drawBoard(list) {
     if (row.isMe) {
       fillRR(x + w - 54, ry + 6, 38, 17, 8, '#F8E9E1');
       text('我', x + w - 35, ry + 15, 9.5, '#B06D5F', 'center', 'bold');
+    } else if (isPoked(i)) {
+      fillRR(x + w - 62, ry + 6, 46, 17, 8, '#FFF3DC');
+      text('♥ 戳过', x + w - 39, ry + 15, 8.5, '#B07D3B', 'center', 'bold');
     }
     text(fitText(todayLine(row.today, layout.day), w - 42, 9.5), x + 22, ry + 46, 9.5, '#8B786B');
   }

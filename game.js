@@ -244,6 +244,21 @@ var MOMENT_LINES = [
   '愿你也被温柔对待'
 ];
 
+// 串门回程卡：小菇在朋友家住过之后带回来的话
+var VISIT_RETURN_LINES = [
+  '今天在朋友家待了一整天，被照顾得很好',
+  '去朋友家串了门，还拍了一张合影，好开心',
+  '在朋友家吃饱喝足，揣着一口袋好心情回来啦',
+  '朋友家的小饼干很好吃，下次还想再去'
+];
+
+// 串门小菇在你家的三件小事
+var GUEST_ACTS = [
+  { k: 'feed', label: '喂一口', done: '喂饱啦', line: '小菇吃到了你分的小饼干，眼睛亮晶晶的' },
+  { k: 'pat', label: '拍拍头', done: '拍拍头', line: '小菇往你这边蹭了蹭，帽尖轻轻晃了一下' },
+  { k: 'photo', label: '拍合影', done: '拍合影', line: '和小菇拍了一张合影，收进回程卡里啦' }
+];
+
 function guestCap() {
   var g = currentGuest();
   return g ? capById(g.cap) : null;
@@ -529,13 +544,201 @@ function receiveVisit(q) {
   var prop = spot.unlock;
   var newProp = state.props.indexOf(prop) < 0;
   if (newProp) state.props.push(prop);
-  state.guest = { cap: cap.id, d: day, msg: cleanText(msg, 40), prop: prop, newProp: newProp };
+  // 同一位好友同一天重复打开同一张串门卡时，保留已经做过的小事，避免重复刷币
+  var prev = state.guest;
+  var keepActs = prev && prev.d === day && prev.cap === cap.id && prev.acts ? prev.acts : { feed: false, pat: false, photo: false };
+  var keepReturned = prev && prev.d === day && prev.cap === cap.id && prev.returned ? true : false;
+  state.guest = { cap: cap.id, d: day, msg: cleanText(msg, 40), prop: prop, newProp: newProp, acts: keepActs, returned: keepReturned };
   if (state.visits.length > 20) state.visits = state.visits.slice(-20);
   state.visits.push({ cap: cap.id, d: day });
   save();
   closeOtherPanels();
   ui.panel = 'visit';
   showToast(cap.name + ' 来你家串门啦');
+}
+function ensureGuestActs(g) {
+  if (!g) return null;
+  if (!g.acts || typeof g.acts !== 'object') g.acts = { feed: false, pat: false, photo: false };
+  return g.acts;
+}
+function guestActCount(g) {
+  var a = ensureGuestActs(g);
+  if (!a) return 0;
+  var n = 0;
+  for (var i = 0; i < GUEST_ACTS.length; i++) if (a[GUEST_ACTS[i].k]) n++;
+  return n;
+}
+function guestPropFor(slot, fallback) {
+  var sc = slot && slot.scene;
+  if (sc === 'kitchen') return 'pot';
+  if (sc === 'coffee') return 'cup';
+  if (sc === 'forest') return 'pinecone';
+  if (sc === 'night') return 'blanket';
+  return fallback || 'note';
+}
+function doGuestAct(key) {
+  var g = currentGuest();
+  if (!g) return;
+  var acts = ensureGuestActs(g);
+  for (var i = 0; i < GUEST_ACTS.length; i++) {
+    if (GUEST_ACTS[i].k !== key) continue;
+    if (acts[key]) { showToast('今天已经' + GUEST_ACTS[i].done + '啦'); return; }
+    acts[key] = true;
+    state.coins += 2;
+    bumpStat('pets');
+    save();
+    checkDailyTasks();
+    burst(187, 250, key === 'photo' ? '#F5D98B' : '#E8B75B', 10);
+    var allDone = guestActCount(g) >= GUEST_ACTS.length;
+    showToast(GUEST_ACTS[i].line + ' · +2 菇币' + (allDone ? ' · 寄张回程卡给主人吧' : ''));
+    return;
+  }
+}
+function sendVisitReturn() {
+  var g = currentGuest();
+  if (!g) return;
+  var cap = capById(g.cap);
+  var host = capById(state.active || 'blue');
+  var n = guestActCount(g);
+  var msg = VISIT_RETURN_LINES[hashStr('visitreturn|' + g.d + '|' + cap.id) % VISIT_RETURN_LINES.length];
+  if (n >= GUEST_ACTS.length) msg = cap.name + ' 在你家过了一整天：喂了饼干、拍了拍头、还拍了合影';
+  else if (n > 0) msg = cap.name + ' 在你家做了 ' + n + ' 件小事，玩得很开心';
+  g.returned = true;
+  bumpStat('visits');
+  save();
+  doShare('visitReturn', { cap: cap.id, host: host.id, msg: msg, acts: n, d: g.d, lid: newId('vr') });
+  closeOtherPanels();
+  checkDailyTasks();
+  showToast('回程卡寄出去啦，' + cap.name + ' 要回家咯');
+}
+function receiveVisitReturn(q) {
+  var guest = capById(qVal(q, 'cap'));
+  var host = capById(qVal(q, 'host'));
+  var msg = cleanText(qVal(q, 'msg'), 48) || VISIT_RETURN_LINES[0];
+  var acts = clamp(parseInt(qVal(q, 'acts'), 10) || 0, 0, GUEST_ACTS.length);
+  closeOtherPanels();
+  ui.incoming = { kind: 'visitReturn', cap: guest.id, host: host.id, msg: msg, acts: acts, d: qVal(q, 'd') || todayKey() };
+  ui.tab = 'home';
+  ui.panel = 'incoming';
+  showToast(guest.name + ' 从朋友家回来啦');
+}
+// ---------- 重复款「换一换」 ----------
+function dupCount(id) { return (state.dups && state.dups[id]) || 0; }
+function dupCaps() {
+  var out = [];
+  for (var i = 0; i < CAPS.length; i++) if (dupCount(CAPS[i].id) > 0) out.push(CAPS[i].id);
+  return out;
+}
+function nextCapId(id) {
+  for (var i = 0; i < CAPS.length; i++) {
+    if (CAPS[i].id === id) return CAPS[(i + 1) % CAPS.length].id;
+  }
+  return CAPS[0].id;
+}
+function removeOwnedCap(id) {
+  for (var i = 0; i < state.owned.length; i++) {
+    if (state.owned[i].cap === id) {
+      state.owned.splice(i, 1);
+      if (state.active === id) state.active = state.owned.length ? state.owned[0].cap : null;
+      return true;
+    }
+  }
+  return false;
+}
+function openExchangePanel(offerId) {
+  var offer = isValidCap(offerId) ? offerId : '';
+  if (!offer) {
+    var dup = dupCaps();
+    if (!dup.length) { showToast('还没有重复的小菇，再拆几次盲盒吧'); return; }
+    offer = dup[0];
+  }
+  if (dupCount(offer) <= 0) { showToast('这只小菇还没有重复的，没法换哦'); return; }
+  closeOtherPanels();
+  var want = nextCapId(offer);
+  ui.exchange = { offer: offer, want: want, incoming: false, result: '', done: false, receiptSent: false, xid: '' };
+  ui.panel = 'exchange';
+}
+function sendExchange() {
+  var ex = ui.exchange;
+  if (!ex || ex.incoming) return;
+  if (dupCount(ex.offer) <= 0) { showToast('这只小菇已经没有多余的可换啦'); return; }
+  state.dups[ex.offer] = dupCount(ex.offer) - 1;
+  save();
+  var xid = newId('x');
+  ex.xid = xid;
+  doShare('exchange', { cap: ex.offer, want: ex.want, d: todayKey(), xid: xid });
+  closeOtherPanels();
+  showToast('交换卡寄出去啦，等朋友拿「' + capById(ex.want).name + '」来换');
+}
+function openExchangeIncoming(q) {
+  var offer = capById(qVal(q, 'cap'));
+  var want = capById(qVal(q, 'want'));
+  var xid = qVal(q, 'xid') || ('x_' + offer.id + '_' + want.id + '_' + (qVal(q, 'd') || todayKey()));
+  closeOtherPanels();
+  var ex = { offer: offer.id, want: want.id, incoming: true, xid: xid, d: qVal(q, 'd') || todayKey(), result: '', done: false, receiptSent: false };
+  if (hasClaimedGift(xid)) {
+    ex.done = true;
+    ex.result = '这次交换已经完成过啦';
+  } else if (isOwned(offer.id)) {
+    ex.result = '你已经拥有「' + offer.name + '」啦，不需要换';
+  } else if (!isOwned(want.id)) {
+    ex.result = '你还没有「' + want.name + '」，暂时换不了';
+  }
+  ui.exchange = ex;
+  ui.tab = 'blind';
+  ui.panel = 'exchange';
+  if (ex.result) showToast('收到一张交换卡');
+  else showToast(offer.name + ' 的主人想用 TA 的重复款换你的 ' + want.name);
+}
+function acceptExchange() {
+  var ex = ui.exchange;
+  if (!ex) return;
+  if (ex.done) return;
+  if (!isOwned(ex.want)) { ex.result = '你还没有「' + capById(ex.want).name + '」，暂时换不了'; return; }
+  if (isOwned(ex.offer)) { ex.result = '你已经拥有「' + capById(ex.offer).name + '」啦，不需要换'; return; }
+  var give = capById(ex.want), get = capById(ex.offer);
+  removeOwnedCap(give.id);
+  addOwnedCap(get.id, todayKey());
+  markClaimedGift(ex.xid);
+  ex.done = true;
+  ex.result = '用「' + give.name + '」换到了「' + get.name + '」！';
+  save();
+  burst(187, 240, '#F5D98B', 14);
+  showToast('换到 ' + get.name + ' 啦');
+}
+function sendExchangeReceipt() {
+  var ex = ui.exchange;
+  if (!ex || !ex.done || ex.receiptSent) return;
+  ex.receiptSent = true;
+  doShare('exchangeDone', { cap: ex.offer, want: ex.want, xid: ex.xid, d: ex.d || todayKey() });
+  closeOtherPanels();
+  showToast('回执发出去啦，TA 就能收到你的 ' + capById(ex.want).name + ' 了');
+}
+function receiveExchangeDone(q) {
+  var offer = capById(qVal(q, 'cap'));
+  var want = capById(qVal(q, 'want'));
+  var xid = qVal(q, 'xid');
+  var isNew = true;
+  if (xid && hasClaimedGift(xid)) {
+    isNew = false;
+  } else {
+    if (xid) markClaimedGift(xid);
+    if (isOwned(want.id)) {
+      state.coins += 15;
+      isNew = false;
+      save();
+      showToast('换到了「' + want.name + '」，你已经有啦 · 返还 +15 菇币');
+    } else {
+      addOwnedCap(want.id, todayKey());
+      save();
+      burst(187, 240, '#F5D98B', 14);
+      showToast('换到「' + want.name + '」啦');
+    }
+  }
+  closeOtherPanels();
+  ui.incoming = { kind: 'exchangeDone', cap: want.id, host: offer.id, isNew: isNew };
+  ui.tab = 'blind';
+  ui.panel = 'incoming';
 }
 // ---------- 小邮局 ----------
 function unreadLetters() {
@@ -891,7 +1094,12 @@ function todaySnapshot() {
   var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
   ans = String(ans).slice(0, 24);
   var evTitle = LIFE_EVENTS[evIdx] ? LIFE_EVENTS[evIdx].title : '';
-  return { d: todayKey(), c: (state.active || 'blue'), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans };
+  var slot = SLOTS[si];
+  var g = currentGuest();
+  return {
+    d: todayKey(), c: (state.active || 'blue'), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans,
+    m: slot ? slot.mood : '', v: g ? g.cap : ''
+  };
 }
 function todayPayload() {
   try { return JSON.stringify(todaySnapshot()); } catch (e) { return ''; }
@@ -1033,7 +1241,10 @@ var state = {
   guest: null,
   letters: [],
   termStamps: [],
-  taskRewardDay: ''
+  taskRewardDay: '',
+  dups: {},
+  pokeDay: '',
+  pokedRows: []
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -1059,6 +1270,8 @@ if (!Array.isArray(state.letters)) state.letters = [];
 else state.letters = state.letters.filter(function (l) { return l && typeof l === 'object' && l.id; });
 if (!Array.isArray(state.termStamps)) state.termStamps = [];
 else state.termStamps = state.termStamps.filter(function (md) { return typeof md === 'string' && md; });
+if (!state.dups || typeof state.dups !== 'object') state.dups = {};
+if (!Array.isArray(state.pokedRows)) state.pokedRows = [];
 function save() {
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
   reportScore(false);
@@ -1079,6 +1292,15 @@ function shareTitle(kind, extra) {
     var tmc = termByMd(extra.md);
     if (!tmc) return '寄给你一张节气明信片';
     return '「' + tmc.name + '」节气明信片：' + (extra.wish || tmc.line);
+  }
+  if (kind === 'visitReturn') {
+    return capById(extra.cap || 'blue').name + ' 从朋友家回来啦：' + String(extra.msg || '今天也被好好照顾了').slice(0, 24);
+  }
+  if (kind === 'exchange') {
+    return '用我多出来的一只「' + capById(extra.cap).name + '」换你的「' + capById(extra.want).name + '」，换吗？';
+  }
+  if (kind === 'exchangeDone') {
+    return '换好啦！我把「' + capById(extra.want).name + '」寄给你，快收下';
   }
   if (kind === 'moment') {
     var mcapId = isValidCap(extra.cap) ? extra.cap : (state.active || 'blue');
@@ -1287,9 +1509,22 @@ function requestRank(force) {
       day: todayKey(),
       TOP: TOP, K: K, dpr: dpr, H: H, W: W, navH: navH,
       rankY: 128, rankH: Math.max(220, H - navH - 142),
+      poked: state.pokeDay === todayKey() ? state.pokedRows : [],
       pixelW: canvas.width, pixelH: canvas.height
     });
   } catch (e) {}
+}
+function pokeRankRow(i) {
+  var td = todayKey();
+  if (state.pokeDay !== td) { state.pokeDay = td; state.pokedRows = []; }
+  if (state.pokedRows.indexOf(i) >= 0) { showToast('今天已经戳过 TA 啦'); return; }
+  state.pokedRows.push(i);
+  var first = tipOnce('poke:' + td);
+  if (first) state.coins += 3;
+  bumpStat('pokes');
+  save();
+  showToast(first ? '轻轻戳了戳 TA 的小菇 · +3 菇币' : '轻轻戳了戳 TA 的小菇');
+  requestRank(true);
 }
 function reportScore(force) {
   if (!WX.setUserCloudStorage) return;
@@ -1339,7 +1574,7 @@ function dailyRefresh() {
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
       for (var tk in state.tips) {
-        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
     // 补上昨天及更早未及回复的便签
@@ -1387,7 +1622,8 @@ var ui = {
   letterId: '',
   letterMsg: '',
   termScroll: 0,
-  termWish: ''
+  termWish: '',
+  exchange: null
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -2029,9 +2265,10 @@ function drawHome(t) {
   // 来串门的好友小菇
   var gc = guestCap();
   if (gc) {
-    drawMushroom(mx + 92, my + 16, Math.max(0.5, ms * 0.62), gc, t + 1.3, { mood: 'happy', prop: 'note' });
+    drawMushroom(mx + 92, my + 16, Math.max(0.5, ms * 0.62), gc, t + 1.3, { mood: 'happy', prop: guestPropFor(slot, 'note') });
+    var gn = guestActCount(currentGuest());
     fillRR(22, cardY + 66, 128, 22, 11, 'rgba(255,253,249,0.92)');
-    text(fitText('✿ ' + gc.name + ' 来串门啦', 104, 9.5), 28, cardY + 77, 9.5, '#7A6353');
+    text(fitText('✿ ' + gc.name + ' 来串门 ' + gn + '/3', 104, 9.5), 28, cardY + 77, 9.5, '#7A6353');
     addHot(22, cardY + 66, 128, 22, function () {
       closeOtherPanels();
       if (currentGuest()) ui.panel = 'visit';
@@ -2173,6 +2410,8 @@ function doDraw(free) {
   } else {
     state.coins += 15;
     ui.isNew = false;
+    if (!state.dups || typeof state.dups !== 'object') state.dups = {};
+    state.dups[cap.id] = dupCount(cap.id) + 1;
     // 重复款可以转送给好友：带 gid 的礼物卡，好友打开即可领取
     ui.revealGift = { id: newId('g'), cap: cap.id, d: todayKey() };
   }
@@ -2231,10 +2470,13 @@ function drawBlind(t) {
     text(cap.name + ' · ' + cap.trait, 187, areaY + 172, 15, C.ink, 'center', 'bold');
     var rl = ui.revealCap ? cap.id : '';
     if (ui.revealGift && ui.revealGift.cap === rl) {
-      drawButton(30, areaY + 192, 150, 28, '✦ 送给朋友', '#F8E9E1', '#B06D5F', 11, function () {
+      drawButton(30, areaY + 184, 150, 26, '✦ 送给朋友', '#F8E9E1', '#B06D5F', 10.5, function () {
         doShare('gift', { gid: ui.revealGift.id, cap: ui.revealGift.cap, d: ui.revealGift.d });
       });
-      drawButton(195, areaY + 192, 150, 28, '✦ 晒给朋友', '#F3EAE0', C.ink, 11, function () {
+      drawButton(195, areaY + 184, 150, 26, '✦ 换一换', '#EAF1E5', '#597A5C', 10.5, function () {
+        openExchangePanel(ui.revealGift.cap);
+      });
+      drawButton(122, areaY + 214, 130, 18, '✦ 晒给朋友', '#F3EAE0', C.ink, 9.5, function () {
         doShare(cap.rare && ui.isNew ? 'unlock' : 'daily');
       });
     } else {
@@ -2242,7 +2484,7 @@ function drawBlind(t) {
         doShare(cap.rare && ui.isNew ? 'unlock' : 'daily');
       });
     }
-    addHot(48, areaY + 20, 279, 170, function () {
+    addHot(48, areaY + 20, 279, 158, function () {
       if (ui.boxPhase === 'reveal') { ui.boxPhase = 'idle'; }
     });
   } else {
@@ -2537,6 +2779,19 @@ function drawAlbum(t) {
     ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);
     ctx.drawImage(sharedCanvas, 0, 0, sharedCanvas.width, sharedCanvas.height, 0, 0, W, H + TOP + BOT);
     ctx.restore();
+    // 好友榜前 5 行可轻点戳一戳（行几何与 open-data drawBoard 保持一致）
+    var rowTop = 128 + 78;
+    // 与 open-data drawBoard 的换行条件一致：ry + 56 <= 128 + rankH - 8
+    var maxRows = Math.min(5, Math.max(0, Math.floor((Math.max(220, H - navH - 142) - 134) / 62) + 1));
+    for (var ri = 0; ri < maxRows; ri++) {
+      (function (idx) {
+        addHot(28, rowTop + idx * 62, 319, 56, function () { pokeRankRow(idx); });
+      })(ri);
+    }
+    if (maxRows > 0) {
+      var hintY = 128 + 78 + maxRows * 62 + 4;
+      if (hintY < H - navH - 6) text('轻点好友那一行，戳一戳 TA 的小菇', 187, hintY, 9, C.ink2, 'center');
+    }
   }
 }
 function isOwned(id) {
@@ -2696,7 +2951,7 @@ function drawPhotoBook(y, t) {
 // ---------- 覆盖层与社交面板 ----------
 function drawShareSheet(t) {
   drawDim(0.32);
-  var sheetH = 378;
+  var sheetH = 438;
   var y0 = H - sheetH;
   fillRR(-2, y0 - 8, W + 4, sheetH + BOT + 10, 22, C.paper);
   text('和好友一起玩', 187, y0 + 24, 15, C.ink, 'center', 'bold');
@@ -2709,6 +2964,8 @@ function drawShareSheet(t) {
     { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
     { label: '发朋友圈', icon: '圈', fn: function () { openMomentPanel(); } },
     { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
+    { label: '换一换', icon: '换', fn: function () { openExchangePanel(''); } },
+    { label: '今日约定', icon: '约', fn: function () { openTasksPanel(); } },
     { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
     { label: '答案墙', icon: '墙', fn: function () { openWall(); } },
     { label: '今日合拍', icon: '合', fn: function () { openCompat(''); } },
@@ -2871,17 +3128,31 @@ function drawVisitPanel(t) {
   var g = currentGuest();
   if (!g) { closeOtherPanels(); return; }
   var cap = capById(g.cap);
+  var acts = ensureGuestActs(g);
+  var slot = SLOTS[slotIndex(new Date().getHours())];
+  var done = guestActCount(g);
   drawDim(0.36);
-  drawCardBox(28, 132, 319, 356);
-  drawOverlayTitle(cap.name + ' 来串门啦', '它今天在你家坐了一小会儿', 162);
-  drawScene(54, 190, 267, 150, 'meadow', t);
-  drawMushroom(187, 272, 0.68, cap, t, { mood: 'happy', prop: 'note' });
-  fillRR(50, 348, 275, 40, 14, '#FBF4E8', '#EADCC8', 1);
-  drawTextLines(g.msg || '今天也要慢慢来呀', 62, 364, 252, 11, C.ink, 14, 'center');
-  if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 406, 10, '#9A7A5C', 'center');
-  drawButton(44, 424, 138, 34, '我也去串门', '#EAF1E5', '#597A5C', 11, function () { openVisitCompose(); });
-  drawButton(194, 424, 137, 34, '收下啦', C.pink, '#FFFFFF', 11, function () { closeOtherPanels(); });
-  drawOverlayClose(464, function () { closeOtherPanels(); });
+  drawCardBox(28, 120, 319, 402);
+  drawOverlayTitle(cap.name + ' 来串门啦', '它今天在你家待一整天 · 已完成 ' + done + '/3 件小事', 150);
+  drawScene(54, 172, 267, 140, slot.scene, t);
+  drawMushroom(187, 248, 0.62, cap, t, { mood: 'happy', prop: guestPropFor(slot, 'note') });
+  fillRR(50, 318, 275, 38, 14, '#FBF4E8', '#EADCC8', 1);
+  drawTextLines(g.msg || '今天也要慢慢来呀', 62, 334, 252, 10.5, C.ink, 13, 'center');
+  if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 372, 9.5, '#9A7A5C', 'center');
+  for (var i = 0; i < GUEST_ACTS.length; i++) {
+    var a = GUEST_ACTS[i];
+    var ax = 44 + i * 98;
+    var on = !!acts[a.k];
+    (function (key) {
+      drawButton(ax, 390, 89, 30, on ? '✓ ' + a.done : a.label, on ? '#E2F0DC' : '#F8E9E1', on ? '#597A5C' : '#B06D5F', 10.5, function () { doGuestAct(key); });
+    })(a.k);
+  }
+  drawButton(44, 432, 138, 34, '✦ 寄张回程卡', done > 0 ? C.pink : '#F3EAE0', done > 0 ? '#FFFFFF' : C.ink2, 11, function () {
+    if (done <= 0) { showToast('先陪小菇做一件小事吧'); return; }
+    sendVisitReturn();
+  });
+  drawButton(194, 432, 137, 34, '我也去串门', '#EAF1E5', '#597A5C', 11, function () { openVisitCompose(); });
+  drawOverlayClose(474, function () { closeOtherPanels(); });
 }
 
 function drawVisitComposePanel(t) {
@@ -2903,6 +3174,65 @@ function drawVisitComposePanel(t) {
   });
   drawButton(44, 406, 287, 36, '✦ 出发串门', C.pink, '#FFFFFF', 13, function () { sendVisit(); });
   drawOverlayClose(474, function () { closeOtherPanels(); });
+}
+
+function drawExchangePanel(t) {
+  var ex = ui.exchange;
+  if (!ex) { closeOtherPanels(); return; }
+  var offer = capById(ex.offer);
+  var want = capById(ex.want);
+  var cardH = 400;
+  drawDim(0.36);
+  drawCardBox(24, 126, 327, cardH);
+  if (ex.incoming) {
+    drawOverlayTitle('想和你换一换', offer.name + ' 的主人用重复款来换你的 ' + want.name, 156);
+    drawMushroom(100, 236, 0.66, offer, t, wearOpts({ mood: 'happy' }));
+    text('送你的', 100, 296, 10, C.ink2, 'center');
+    text('⇄', 187, 236, 22, C.pink, 'center', 'bold');
+    drawMushroom(272, 236, 0.66, want, t, { mood: 'happy' });
+    text('换你的', 272, 296, 10, C.ink2, 'center');
+    fillRR(44, 318, 287, 44, 14, ex.result ? '#FBF4E8' : '#FFF3DC', ex.result ? '#EADCC8' : '#F0DFC0', 1);
+    drawTextLines(ex.result || '用你的「' + want.name + '」换 TA 的「' + offer.name + '」，双方各得一只', 187, 340, 260, 10.5, ex.done ? '#597A5C' : '#8A6A3C', 14, 'center', 'bold');
+    if (ex.done) {
+      if (ex.receiptSent) {
+        text('已把回执发给对方啦', 187, 388, 10, C.ink2, 'center');
+        drawButton(44, 404, 287, 36, '收下啦', C.pink, '#FFFFFF', 13, function () { closeOtherPanels(); });
+      } else {
+        drawButton(44, 404, 138, 36, '✦ 回执给朋友', C.pink, '#FFFFFF', 11.5, function () { sendExchangeReceipt(); });
+        drawButton(194, 404, 137, 36, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+      }
+    } else if (ex.result) {
+      drawButton(44, 404, 287, 36, '收下啦', C.pink, '#FFFFFF', 13, function () { closeOtherPanels(); });
+    } else {
+      drawButton(44, 404, 138, 36, '✦ 换一换', C.pink, '#FFFFFF', 12, function () { acceptExchange(); });
+      drawButton(194, 404, 137, 36, '先不换', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+    }
+    drawOverlayClose(456, function () { closeOtherPanels(); });
+    return;
+  }
+  drawOverlayTitle('换一换', '用多出来的一只，换一只还没遇见的', 156);
+  drawMushroom(100, 236, 0.66, offer, t, wearOpts({ mood: 'happy' }));
+  text('我有重复', 100, 296, 10, C.ink2, 'center');
+  text('⇄', 187, 236, 22, C.pink, 'center', 'bold');
+  drawMushroom(272, 236, 0.66, want, t, { mood: 'happy' });
+  text('想换这只', 272, 296, 10, C.ink2, 'center');
+  fillRR(44, 318, 287, 44, 14, '#FBF4E8', '#EADCC8', 1);
+  drawTextLines('把「' + offer.name + '」的交换卡分享给朋友。朋友正好有多余的「' + want.name + '」就能换，TA 回执后你就会收到 ' + want.name, 187, 340, 260, 9.5, '#8A745F', 13, 'center');
+  drawButton(44, 372, 138, 32, '换一只想换的', '#EFE4D6', C.ink, 11, function () {
+    var nw = nextCapId(ui.exchange.want);
+    if (nw === ui.exchange.offer) nw = nextCapId(nw);
+    ui.exchange.want = nw;
+  });
+  drawButton(194, 372, 137, 32, '换一只我有多的', '#EFE4D6', C.ink, 11, function () {
+    var dup = dupCaps();
+    if (!dup.length) return;
+    var idx = 0;
+    for (var i = 0; i < dup.length; i++) if (dup[i] === ui.exchange.offer) idx = i;
+    ui.exchange.offer = dup[(idx + 1) % dup.length];
+    if (ui.exchange.want === ui.exchange.offer) ui.exchange.want = nextCapId(ui.exchange.offer);
+  });
+  drawButton(44, 412, 287, 36, '✦ 把交换卡寄给朋友', C.pink, '#FFFFFF', 13, function () { sendExchange(); });
+  drawOverlayClose(464, function () { closeOtherPanels(); });
 }
 
 function drawPosterPanel(t) {
@@ -3076,6 +3406,22 @@ function drawIncomingPanel(t) {
     drawTextLines(mline, 187, 268, 270, 10.5, C.ink, 15, 'center', 'bold');
     drawButton(44, 340, 138, 36, '✦ 我也晒一张', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); openMomentPanel(); });
     drawButton(194, 340, 137, 36, '去答今日一问', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openAnswer(); });
+  } else if (inc.kind === 'visitReturn') {
+    var hostCap = capById(inc.host);
+    drawOverlayTitle('小菇从朋友家回来啦', cap.name + ' 去 ' + hostCap.name + ' 的主人家串了门', 180);
+    drawMushroom(187, 234, 0.46, cap, t, { mood: 'happy', prop: 'note' });
+    fillRR(44, 266, 287, 56, 14, '#FBF4E8', '#EADCC8', 1);
+    drawTextLines(inc.msg || '今天也被好好照顾了', 187, 294, 262, 11, C.ink, 15, 'center', 'bold');
+    text(inc.acts > 0 ? '它在你家完成了 ' + inc.acts + '/3 件小事' : '它在朋友家过了一天', 187, 330, 9.5, '#9A7A5C', 'center');
+    drawButton(44, 348, 138, 36, '✦ 也请它来串门', C.pink, '#FFFFFF', 11.5, function () { closeOtherPanels(); openVisitCompose(); });
+    drawButton(194, 348, 137, 36, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'exchangeDone') {
+    drawOverlayTitle('交换成功啦', '「' + cap.name + '」来到你的菇窝啦', 180);
+    drawMushroom(187, 234, 0.48, cap, t, wearOpts({ mood: 'happy' }));
+    fillRR(44, 266, 287, 46, 14, '#FBF4E8', '#EADCC8', 1);
+    drawTextLines(inc.isNew ? '你寄出的「' + capById(inc.host).name + '」换回了这位新朋友' : '这次交换已经收下过啦', 187, 289, 262, 11, C.ink, 15, 'center', 'bold');
+    drawButton(44, 348, 138, 36, '去抽盲盒', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); ui.tab = 'blind'; });
+    drawButton(194, 348, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
   } else if (inc.kind === 'termcard') {
     drawOverlayTitle('朋友寄来的节气卡', (inc.name || '节气') + ' · ' + (inc.line || ''), 180);
     drawMushroom(187, 230, 0.44, cap, t, { mood: 'happy' });
@@ -3325,6 +3671,7 @@ function drawPanels(t) {
   else if (ui.panel === 'wall') drawWallPanel(t);
   else if (ui.panel === 'termcard') drawTermCardPanel(t);
   else if (ui.panel === 'tasks') drawTasksPanel(t);
+  else if (ui.panel === 'exchange') drawExchangePanel(t);
   else closeOtherPanels();
 }
 
@@ -3466,7 +3813,7 @@ WX.onTouchEnd(function (e) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || ''].join('|');
 }
 function friendSceneHint(scene, capId) {
   var cap = capById(gapCapFallback(capId));
@@ -3502,6 +3849,12 @@ function handleLaunchQuery(q) {
   } else if (scene === 'visit') {
     ui.tab = 'home';
     receiveVisit(q);
+  } else if (scene === 'visitReturn') {
+    receiveVisitReturn(q);
+  } else if (scene === 'exchange') {
+    openExchangeIncoming(q);
+  } else if (scene === 'exchangeDone') {
+    receiveExchangeDone(q);
   } else if (scene === 'letter' || scene === 'letterReply') {
     ui.tab = 'home';
     receiveLetter(q, scene === 'letterReply');
