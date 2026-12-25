@@ -4,7 +4,8 @@
     realCanvas: null,
     canvas: null,
     touch: { start: [], move: [], end: [] },
-    shareHandler: null
+    shareHandler: null,
+    show: []
   };
 
   // requestAnimationFrame 兜底（部分小程序基础库未提供全局实现）
@@ -18,12 +19,18 @@
   // Canvas 2D 代理：game.js 在 require 阶段即创建画布，真实节点在页面 onReady 后接管
   function makeCtxProxy(getReal) {
     var props = {};
+    var methods = {};
+    var methodOwner = null;
     return new Proxy({}, {
       get: function (_, k) {
         if (k in props) return props[k];
         var r = getReal();
         if (r) {
-          if (typeof r[k] === 'function') return r[k].bind(r);
+          if (typeof r[k] === 'function') {
+            if (methodOwner !== r) { methods = {}; methodOwner = r; }
+            if (!methods[k]) methods[k] = r[k].bind(r);
+            return methods[k];
+          }
           if (k in r) return r[k];
         }
         if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') {
@@ -77,6 +84,7 @@
   patch('onTouchMove', function (fn) { bridge.touch.move.push(fn); });
   patch('onTouchEnd', function (fn) { bridge.touch.end.push(fn); });
   patch('onShareAppMessage', function (fn) { bridge.shareHandler = fn; });
+  patch('onShow', function (fn) { bridge.show.push(fn); });
   patch('shareAppMessage', function () {
     try { wx.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
   });
@@ -97,8 +105,21 @@
     }
   };
   bridge.share = function () {
-    try { return bridge.shareHandler ? bridge.shareHandler() : { title: '小菇的慢日子' }; }
-    catch (e) { return { title: '小菇的慢日子' }; }
+    var res = null;
+    try { res = bridge.shareHandler ? bridge.shareHandler() : null; }
+    catch (e) { res = null; }
+    res = res || { title: '小菇的慢日子' };
+    // 小程序 onShareAppMessage 需要 path，而不能只返回小游戏的 query
+    var out = { title: res.title || '小菇的慢日子' };
+    if (res.imageUrl) out.imageUrl = res.imageUrl;
+    if (res.path) out.path = res.path;
+    else if (res.query) out.path = '/pages/index/index?' + res.query;
+    return out;
+  };
+  bridge.emitShow = function (res) {
+    for (var i = 0; i < bridge.show.length; i++) {
+      try { bridge.show[i](res || {}); } catch (err) {}
+    }
   };
 
   // 注入式 wx 适配对象：即使宿主 wx 为只读对象也能完整工作
@@ -127,15 +148,21 @@
     o.shareAppMessage = function () {
       try { native.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
     };
+    o.onShow = function (fn) { bridge.show.push(fn); };
     if (!o.getSystemInfoSync) o.getSystemInfoSync = function () {
       return { pixelRatio: 2, windowWidth: 375, windowHeight: 667, safeArea: { top: 20, bottom: 667, left: 0, right: 375 } };
     };
     if (!o.getStorageSync) o.getStorageSync = function () { return null; };
     if (!o.setStorageSync) o.setStorageSync = function () {};
-    if (!o.onShow) o.onShow = function () {};
     if (!o.setUserCloudStorage) o.setUserCloudStorage = function () {};
     return o;
   };
 
-  App({ gugu: bridge });
+  App({
+    gugu: bridge,
+    onShow: function (res) {
+      // 冷启动时 game.js 尚未加载，监听为空；从后台/分享卡片回前台时交给 game.js 刷新与路由
+      bridge.emitShow(res || {});
+    }
+  });
 })();

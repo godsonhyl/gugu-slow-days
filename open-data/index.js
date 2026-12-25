@@ -1,5 +1,6 @@
 // 开放数据域：好友菇窝榜（仅使用关系链托管数据）
-var canvas = wx.createCanvas();
+// 开放数据域必须画在共享画布上，主域才能 drawImage 出来
+var canvas = wx.getSharedCanvas ? wx.getSharedCanvas() : wx.createCanvas();
 var ctx = canvas.getContext('2d');
 var FONT = '"PingFang SC", "Microsoft YaHei", sans-serif';
 var layout = null;
@@ -75,11 +76,11 @@ function todayLine(today, day) {
   if (day && today.d && today.d !== day) return '今天还没来晒小日子';
   var capName = CAP_NAMES[today.c] || '小菇';
   if (today.a) return '答：' + String(today.a).slice(0, 12);
-  var ev = EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
+  var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
   return '今天在' + capName + ' · ' + ev;
 }
 function drawBoard(list) {
-  if (!layout) return;
+  if (!layout || !canvas.width || !canvas.height) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   var s = canvas.width / layout.W;
@@ -160,6 +161,9 @@ function start() {
 wx.onMessage(function (msg) {
   if (!msg || msg.type !== 'render') return;
   layout = msg;
+  // 主域传入当前画布的设备像素尺寸，保证共享画布与主画布比例一致
+  if (msg.pixelW > 0 && canvas.width !== msg.pixelW) canvas.width = msg.pixelW;
+  if (msg.pixelH > 0 && canvas.height !== msg.pixelH) canvas.height = msg.pixelH;
   drawFallback();
   start();
 });
