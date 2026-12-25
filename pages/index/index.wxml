@@ -8,3 +8,4 @@
   bindtouchend="onTouchEnd"
   bindtouchcancel="onTouchCancel"
 ></canvas>
+<view class="diag" wx:if="{{diag}}">{{diag}}</view>

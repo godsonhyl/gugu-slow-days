@@ -4,3 +4,17 @@
   top: 0;
   display: block;
 }
+
+.diag {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  top: 160rpx;
+  padding: 24rpx;
+  border-radius: 16rpx;
+  background: rgba(255, 247, 240, 0.96);
+  color: #B44A42;
+  font-size: 26rpx;
+  line-height: 1.5;
+  z-index: 999;
+}

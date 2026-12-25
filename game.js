@@ -1,7 +1,12 @@
 // 一日一菇 · 小菇的慢日子
 // 原生微信小游戏：纯 Canvas 2D + wx 本地存档，无外部资源依赖
 
-var sys = wx.getSystemInfoSync();
+// 兼容层注入优先（小程序壳），否则使用宿主原生 wx（小游戏运行时）
+var WX = (typeof globalThis !== 'undefined' && globalThis.__guguWX)
+  || (typeof getApp === 'function' && getApp() && getApp().gugu && getApp().gugu.wxAdapter)
+  || (typeof wx !== 'undefined' && wx.__guguWX)
+  || (typeof wx !== 'undefined' ? wx : {});
+var sys = WX.getSystemInfoSync();
 var dpr = sys.pixelRatio || 2;
 var realW = sys.windowWidth;
 var realH = sys.windowHeight;
@@ -18,7 +23,7 @@ var TOP = topPx / K;
 var BOT = botPx / K;
 var H = realH / K - TOP - BOT;
 
-var canvas = wx.createCanvas();
+var canvas = WX.createCanvas();
 canvas.width = Math.round(realW * dpr);
 canvas.height = Math.round(realH * dpr);
 var ctx = canvas.getContext('2d');
@@ -231,13 +236,13 @@ var state = {
   lastOpen: ''
 };
 try {
-  var raw = wx.getStorageSync(SAVE_KEY);
+  var raw = WX.getStorageSync(SAVE_KEY);
   if (raw && typeof raw === 'object') {
     for (var k in state) if (raw[k] !== undefined) state[k] = raw[k];
   }
 } catch (e) {}
 function save() {
-  try { wx.setStorageSync(SAVE_KEY, state); } catch (e) {}
+  try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
   reportScore(false);
 }
 
@@ -271,13 +276,13 @@ function doShare(kind) {
     imageUrl: shareImage()
   };
   try {
-    if (wx.shareAppMessage) wx.shareAppMessage(opts);
+    if (WX.shareAppMessage) WX.shareAppMessage(opts);
     else showToast('分享卡片：' + opts.title);
   } catch (e) { showToast('分享卡片已准备好'); }
 }
 try {
-  if (wx.showShareMenu) wx.showShareMenu({ menus: ['shareAppMessage'] });
-  if (wx.onShareAppMessage) wx.onShareAppMessage(function () {
+  if (WX.showShareMenu) WX.showShareMenu({ menus: ['shareAppMessage'] });
+  if (WX.onShareAppMessage) WX.onShareAppMessage(function () {
     return { title: shareTitle('menu'), imageUrl: shareImage(), query: 'scene=menu' };
   });
 } catch (e) {}
@@ -289,8 +294,8 @@ var adPlaying = false;
 var adPendingReward = null;
 function initRewardedAd() {
   try {
-    if (!wx.createRewardedVideoAd) return;
-    rewardedAd = wx.createRewardedVideoAd({ adUnitId: AD_UNIT_REWARDED });
+    if (!WX.createRewardedVideoAd) return;
+    rewardedAd = WX.createRewardedVideoAd({ adUnitId: AD_UNIT_REWARDED });
     rewardedAd.onLoad(function () {});
     rewardedAd.onError(function () {});
     rewardedAd.onClose(function (res) {
@@ -328,8 +333,8 @@ initRewardedAd();
 // ---------- 微信能力：开放数据域好友榜 ----------
 var openCtx = null, sharedCanvas = null;
 try {
-  if (wx.getOpenDataContext) {
-    openCtx = wx.getOpenDataContext();
+  if (WX.getOpenDataContext) {
+    openCtx = WX.getOpenDataContext();
     sharedCanvas = openCtx.canvas || null;
   }
 } catch (e) {}
@@ -354,12 +359,12 @@ function requestRank() {
   } catch (e) {}
 }
 function reportScore(force) {
-  if (!wx.setUserCloudStorage) return;
+  if (!WX.setUserCloudStorage) return;
   var now = Date.now();
   if (!force && now - lastReport < 20000) return;
   lastReport = now;
   try {
-    wx.setUserCloudStorage({
+    WX.setUserCloudStorage({
       KVDataList: [{ key: 'guguScore', value: String(scoreOf()) }],
       success: function () { requestRank(); },
       fail: function () {}
@@ -1278,8 +1283,8 @@ function drawInputPanel(t, full) {
     })(label);
   }
   drawButton(16, py + 200, 343, 30, '自己写一句……', '#EFE4D6', C.ink, 11.5, function () {
-    if (wx.showModal) {
-      wx.showModal({
+    if (WX.showModal) {
+      WX.showModal({
         title: '给小菇的便签',
         editable: true,
         placeholderText: '写一句轻轻的话',
@@ -1531,11 +1536,11 @@ function hit(x, y) {
 }
 var touchStartY = 0;
 var dragged = false;
-wx.onTouchStart(function (e) {
+WX.onTouchStart(function (e) {
   if (e.touches && e.touches.length) touchStartY = e.touches[0].clientY / K;
   dragged = false;
 });
-wx.onTouchMove(function (e) {
+WX.onTouchMove(function (e) {
   if (e.touches && e.touches.length) {
     var dy = e.touches[0].clientY / K - touchStartY;
     if (Math.abs(dy) > 12) dragged = true;
@@ -1543,7 +1548,7 @@ wx.onTouchMove(function (e) {
     if (h && h.fn.length >= 5) h.fn(0, 0, 0, 0, dy);
   }
 });
-wx.onTouchEnd(function (e) {
+WX.onTouchEnd(function (e) {
   if (dragged) return;
   var pt = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
   if (!pt) return;
@@ -1564,8 +1569,8 @@ function handleLaunchQuery(q) {
     showToast('朋友晒了一张合影，也去拍一张吧');
   }
 }
-try { if (wx.getLaunchOptionsSync) handleLaunchQuery(wx.getLaunchOptionsSync().query); } catch (e) {}
-wx.onShow(function (res) {
+try { if (WX.getLaunchOptionsSync) handleLaunchQuery(WX.getLaunchOptionsSync().query); } catch (e) {}
+WX.onShow(function (res) {
   dailyRefresh();
   ui.slotOverride = -1;
   if (res && res.query) handleLaunchQuery(res.query);

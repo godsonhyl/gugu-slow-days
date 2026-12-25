@@ -101,5 +101,40 @@
     catch (e) { return { title: '小菇的慢日子' }; }
   };
 
+  // 注入式 wx 适配对象：即使宿主 wx 为只读对象也能完整工作
+  var NATIVE_KEYS = [
+    'getSystemInfoSync', 'getStorageSync', 'setStorageSync', 'showModal', 'showToast',
+    'showShareMenu', 'createRewardedVideoAd', 'getLaunchOptionsSync', 'onShow',
+    'getOpenDataContext', 'setUserCloudStorage'
+  ];
+  bridge.makeWX = function (native) {
+    var o = {};
+    for (var i = 0; i < NATIVE_KEYS.length; i++) {
+      var k = NATIVE_KEYS[i];
+      try {
+        if (typeof native[k] === 'function') o[k] = native[k].bind(native);
+      } catch (e) {}
+    }
+    o.createCanvas = function () {
+      if (!bridge.canvas) bridge.canvas = makeCanvasProxy();
+      return bridge.canvas;
+    };
+    o.onTouchStart = function (fn) { bridge.touch.start.push(fn); };
+    o.onTouchMove = function (fn) { bridge.touch.move.push(fn); };
+    o.onTouchEnd = function (fn) { bridge.touch.end.push(fn); };
+    o.onShareAppMessage = function (fn) { bridge.shareHandler = fn; };
+    o.shareAppMessage = function () {
+      try { native.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
+    };
+    if (!o.getSystemInfoSync) o.getSystemInfoSync = function () {
+      return { pixelRatio: 2, windowWidth: 375, windowHeight: 667, safeArea: { top: 20, bottom: 667, left: 0, right: 375 } };
+    };
+    if (!o.getStorageSync) o.getStorageSync = function () { return null; };
+    if (!o.setStorageSync) o.setStorageSync = function () {};
+    if (!o.onShow) o.onShow = function () {};
+    if (!o.setUserCloudStorage) o.setUserCloudStorage = function () {};
+    return o;
+  };
+
   App({ gugu: bridge });
 })();

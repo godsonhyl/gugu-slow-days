@@ -1,4 +1,5 @@
 {
+  "compileType": "miniprogram",
   "miniprogramRoot": "./",
   "appid": "wx815a2efc26867c01",
   "projectname": "gugu-days",
