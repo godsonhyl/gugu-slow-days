@@ -1,11 +1,23 @@
-// 开放数据域：好友菇窝收集榜（仅使用关系链托管数据）
+// 开放数据域：好友菇窝榜（仅使用关系链托管数据）
 var canvas = wx.createCanvas();
 var ctx = canvas.getContext('2d');
 var FONT = '"PingFang SC", "Microsoft YaHei", sans-serif';
 var layout = null;
 
+var CAP_NAMES = {
+  red: '莓果菇', blue: '晴空菇', purple: '薰衣菇', yellow: '奶黄菇',
+  green: '苔苔菇', pink: '桃桃菇', star: '星夜菇'
+};
+var EVENTS = [
+  '捡到一片银杏叶', '小松鼠来串门', '云朵像棉花糖', '风带来了咖啡香',
+  '遇见一只慢吞吞的蜗牛', '雨停了，地上有小水洼', '口袋里多了一颗小石子',
+  '路灯一盏盏亮起来', '晒到了最软的一缕光', '听见远处有人吹口哨',
+  '花盆里冒出了新芽', '今天的月亮很圆'
+];
+
 function rr(x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
+  w = Math.max(0, w); h = Math.max(0, h);
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -26,17 +38,45 @@ function text(str, x, y, size, color, align, weight) {
   ctx.textBaseline = 'middle';
   ctx.fillText(str, x, y);
 }
+function fitText(str, maxW, size) {
+  ctx.font = 'normal ' + size + 'px ' + FONT;
+  str = String(str == null ? '' : str);
+  if (ctx.measureText(str).width <= maxW) return str;
+  var out = str;
+  while (out.length > 1 && ctx.measureText(out + '…').width > maxW) out = out.slice(0, -1);
+  return out + '…';
+}
 function avatarColor(i) {
   var cols = ['#E7847B', '#7DB5E6', '#B89ADE', '#F0C46A', '#8BC09A', '#F0A6BE', '#70699F', '#C99C7C'];
   return cols[i % cols.length];
 }
-function parseScore(data) {
+function kvValue(data, key) {
   var kv = data && data.KVDataList;
-  if (!kv) return 0;
+  if (!kv) return '';
   for (var i = 0; i < kv.length; i++) {
-    if (kv[i].key === 'guguScore') return parseInt(kv[i].value, 10) || 0;
+    if (kv[i].key === key) return kv[i].value || '';
   }
-  return 0;
+  return '';
+}
+function parseScore(data) {
+  return parseInt(kvValue(data, 'guguScore'), 10) || 0;
+}
+function parseToday(data) {
+  var raw = kvValue(data, 'guguToday');
+  if (!raw) return null;
+  try {
+    var t = JSON.parse(raw);
+    if (t && typeof t === 'object') return t;
+  } catch (e) {}
+  return null;
+}
+function todayLine(today, day) {
+  if (!today || typeof today !== 'object') return '今天还没来晒小日子';
+  if (day && today.d && today.d !== day) return '今天还没来晒小日子';
+  var capName = CAP_NAMES[today.c] || '小菇';
+  if (today.a) return '答：' + String(today.a).slice(0, 12);
+  var ev = EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
+  return '今天在' + capName + ' · ' + ev;
 }
 function drawBoard(list) {
   if (!layout) return;
@@ -48,57 +88,78 @@ function drawBoard(list) {
   var x = 16, y = layout.rankY, w = 343, h = layout.rankH;
   fillRR(x, y, w, h, 18, '#FFFDF9', '#EBDFD1', 1);
   text('好友菇窝榜', x + 14, y + 22, 12, '#4A3B32', 'left', 'bold');
-  text('按收集进度排一排', x + w - 14, y + 22, 10, '#8B786B', 'right');
+  text('今天的小日子与收集进度', x + w - 14, y + 22, 9.5, '#8B786B', 'right');
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(x + 14, y + 40); ctx.lineTo(x + w - 14, y + 40); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 14, y + 38); ctx.lineTo(x + w - 14, y + 38); ctx.stroke();
+
+  // 今日一问：同一天所有好友看到同一个问题
+  if (layout.question) {
+    fillRR(x + 14, y + 46, w - 28, 24, 12, '#FBF4E8', '#EADCC8', 1);
+    text(fitText('今日一问：' + layout.question, w - 52, 9.5), x + 24, y + 58, 9.5, '#7A6353');
+  }
+
   if (!list.length) {
-    text('还没有同玩好友上榜', x + w / 2, y + h * 0.42, 12, '#4A3B32', 'center', 'bold');
-    text('把小菇晒给朋友，一起慢慢养吧', x + w / 2, y + h * 0.42 + 24, 10.5, '#8B786B', 'center');
+    text('还没有同玩好友上榜', x + w / 2, y + h * 0.46, 12, '#4A3B32', 'center', 'bold');
+    text('把小菇晒给朋友，一起慢慢养吧', x + w / 2, y + h * 0.46 + 24, 10.5, '#8B786B', 'center');
     return;
   }
-  var maxShow = Math.min(8, list.length);
+  var maxShow = Math.min(5, list.length);
+  var top = y + (layout.question ? 78 : 48);
+  var rowH = 62;
   for (var i = 0; i < maxShow; i++) {
     var row = list[i];
-    var ry = y + 52 + i * 48;
-    if (ry + 40 > y + h - 8) break;
-    fillRR(x + 14, ry + 4, 24, 24, 8, i === 0 ? '#F5D98B' : (i === 1 ? '#E4E8EE' : '#F4E3D8'));
-    text('' + (i + 1), x + 26, ry + 16, 11, '#6B5647', 'center', 'bold');
+    var ry = top + i * rowH;
+    if (ry + rowH - 6 > y + h - 8) break;
+    fillRR(x + 12, ry, w - 24, rowH - 6, 12, row.isMe ? '#FBEDE6' : '#FDF8F2', row.isMe ? '#EAD3C8' : '#F2E8DC', 1);
+    fillRR(x + 20, ry + 8, 22, 22, 7, i === 0 ? '#F5D98B' : (i === 1 ? '#E4E8EE' : '#F4E3D8'));
+    text('' + (i + 1), x + 31, ry + 19, 10.5, '#6B5647', 'center', 'bold');
     ctx.fillStyle = avatarColor(i);
-    ctx.beginPath(); ctx.arc(x + 62, ry + 16, 15, 0, Math.PI * 2); ctx.fill();
-    text((row.nickName || '菇').slice(0, 1), x + 62, ry + 16, 12, '#FFFDF9', 'center', 'bold');
-    text(row.nickName || '小菇友', x + 86, ry + 12, 11.5, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
-    text('收集 ' + row.score + ' 分', x + 86, ry + 29, 9.5, '#9A8574');
+    ctx.beginPath(); ctx.arc(x + 62, ry + 19, 14, 0, Math.PI * 2); ctx.fill();
+    text((row.nickName || '菇').slice(0, 1), x + 62, ry + 19, 11.5, '#FFFDF9', 'center', 'bold');
+    text(fitText(row.nickName || '小菇友', 140, 11.5), x + 84, ry + 14, 11.5, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
+    text('收集 ' + row.score + ' 分', x + 84, ry + 31, 9, '#9A8574');
     if (row.isMe) {
-      fillRR(x + w - 64, ry + 8, 48, 18, 9, '#F8E9E1');
-      text('我', x + w - 40, ry + 17, 10, '#B06D5F', 'center', 'bold');
+      fillRR(x + w - 54, ry + 6, 38, 17, 8, '#F8E9E1');
+      text('我', x + w - 35, ry + 15, 9.5, '#B06D5F', 'center', 'bold');
     }
+    text(fitText(todayLine(row.today, layout.day), w - 42, 9.5), x + 22, ry + 46, 9.5, '#8B786B');
   }
+}
+function drawFallback() {
+  drawBoard([{ nickName: '我', score: layout.score || 0, isMe: true, today: layout.today || null }]);
 }
 function start() {
   if (!wx.getFriendCloudStorage) {
-    drawBoard([{ nickName: '我', score: layout.score || 0, isMe: true }]);
+    drawFallback();
     return;
   }
   wx.getFriendCloudStorage({
-    keyList: ['guguScore'],
+    keyList: ['guguScore', 'guguToday'],
     success: function (res) {
       var arr = [];
       var d = (res && res.data) || [];
       for (var i = 0; i < d.length; i++) {
-        arr.push({ nickName: d[i].nickName || '小菇友', score: parseScore(d[i]) });
+        arr.push({
+          nickName: d[i].nickName || '小菇友',
+          score: parseScore(d[i]),
+          today: parseToday(d[i])
+        });
       }
-      arr.push({ nickName: '我', score: layout.score || 0, isMe: true });
+      arr.push({
+        nickName: '我', score: layout.score || 0, isMe: true,
+        today: layout.today || null
+      });
       arr.sort(function (a, b) { return b.score - a.score; });
       drawBoard(arr);
     },
     fail: function () {
-      drawBoard([{ nickName: '我', score: layout.score || 0, isMe: true }]);
+      drawFallback();
     }
   });
 }
 wx.onMessage(function (msg) {
   if (!msg || msg.type !== 'render') return;
   layout = msg;
-  drawBoard([{ nickName: '我', score: msg.score || 0, isMe: true }]);
+  drawFallback();
   start();
 });

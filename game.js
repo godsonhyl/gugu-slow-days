@@ -6,6 +6,9 @@ var WX = (typeof globalThis !== 'undefined' && globalThis.__guguWX)
   || (typeof getApp === 'function' && getApp() && getApp().gugu && getApp().gugu.wxAdapter)
   || (typeof wx !== 'undefined' && wx.__guguWX)
   || (typeof wx !== 'undefined' ? wx : {});
+// 小程序壳模式：无法创建第二个离屏画布，海报/表情包等能力会自动降级
+var IS_SHELL = !!(typeof globalThis !== 'undefined' && globalThis.__guguWX)
+  || !!(typeof wx !== 'undefined' && wx.__guguWX);
 var sys = WX.getSystemInfoSync();
 var dpr = sys.pixelRatio || 2;
 var realW = sys.windowWidth;
@@ -136,6 +139,90 @@ var BOND_LEVELS = [
   { min: 48, name: '知己', word: '不用说话，它也知道今天想被陪着' }
 ];
 
+var DAILY_QUESTIONS = [
+  '今天最让你松一口气的一件小事是什么？',
+  '今天有好好吃饭吗？吃了什么呀',
+  '此刻窗外是什么颜色？',
+  '最近有什么事情让你偷偷开心？',
+  '今天想对自己说一句什么话？',
+  '如果今天可以慢十分钟，你会用来做什么？',
+  '今天有没有遇到一只小动物或一片好看的云？',
+  '想把这句晚安留给谁？',
+  '最近在循环听什么歌？',
+  '今天做的最小的一个决定是什么？',
+  '如果今天是一颗糖，它是什么味道？',
+  '今天有没有对谁说过谢谢？'
+];
+
+// 节气与节日限定（公历近似日期）：同一天所有设备看到的限定内容一致
+var TERMS = [
+  { md: '01-01', name: '元旦', line: '新的一年，也慢慢来', fx: 'sparkle' },
+  { md: '01-05', name: '小寒', line: '风有点凉，帽尖要捂好', fx: 'snow' },
+  { md: '01-20', name: '大寒', line: '最冷的日子，也有小菇陪着', fx: 'snow' },
+  { md: '02-04', name: '立春', line: '小菇悄悄冒出了新芽，日子又慢了一点', fx: 'petal' },
+  { md: '02-19', name: '雨水', line: '雨滴轻轻落在草地上', fx: 'petal' },
+  { md: '03-05', name: '惊蛰', line: '小虫子和春天一起醒来了', fx: 'petal' },
+  { md: '03-20', name: '春分', line: '白天和夜晚刚刚好一样长', fx: 'petal' },
+  { md: '04-04', name: '清明', line: '风里有一点青草的味道', fx: 'petal' },
+  { md: '04-20', name: '谷雨', line: '雨水把每片叶子都擦亮了', fx: 'petal' },
+  { md: '05-05', name: '立夏', line: '风开始变得暖烘烘的', fx: 'sparkle' },
+  { md: '05-21', name: '小满', line: '小小地满足，就很好', fx: 'sparkle' },
+  { md: '06-05', name: '芒种', line: '把种子轻轻埋进土里', fx: 'sparkle' },
+  { md: '06-21', name: '夏至', line: '白天很长，可以慢慢发呆', fx: 'sparkle' },
+  { md: '07-07', name: '小暑', line: '树荫底下有一小块凉快', fx: 'sparkle' },
+  { md: '07-22', name: '大暑', line: '冰镇西瓜要分小菇一半', fx: 'sparkle' },
+  { md: '08-07', name: '立秋', line: '一片叶子悄悄换上了颜色', fx: 'leaf' },
+  { md: '08-23', name: '处暑', line: '暑气慢慢退下去了', fx: 'leaf' },
+  { md: '09-07', name: '白露', line: '清晨的草尖挂着小露水', fx: 'leaf' },
+  { md: '09-23', name: '秋分', line: '把秋天分成两半，慢慢收藏', fx: 'leaf' },
+  { md: '10-08', name: '寒露', line: '露水凉了，记得添件衣服', fx: 'leaf' },
+  { md: '10-23', name: '霜降', line: '草地上一层薄薄的霜', fx: 'leaf' },
+  { md: '11-07', name: '立冬', line: '小菇把围巾又绕了一圈', fx: 'snow' },
+  { md: '11-22', name: '小雪', line: '薄薄的雪落下来，像糖霜', fx: 'snow' },
+  { md: '12-07', name: '大雪', line: '屋外很冷，屋里很暖', fx: 'snow' },
+  { md: '12-21', name: '冬至', line: '煮一碗热汤，慢慢过冬', fx: 'snow' },
+  { md: '12-25', name: '圣诞', line: '把今天的好心情装进袜子里', fx: 'sparkle' }
+];
+
+var VISIT_MSGS = [
+  '我带小菇来串门啦，给你带了一颗小松果',
+  '路过你的菇窝，留下一点今天的好心情',
+  '今天的风很软，想和你分享一会儿',
+  '来坐一会儿就走，不用招待我',
+  '把今天的慢日子折了一张，寄给你'
+];
+
+var STICKER_LINES = [
+  '慢慢来，我等你就好',
+  '今天也要好好吃饭呀',
+  '累了就靠一会儿',
+  '日子还长，不着急',
+  '把好心情分你一半',
+  '抬头看看云吧'
+];
+
+var RELAY_STARTERS = [
+  '小菇在门口捡到了一把小小的雨伞，伞柄上挂着……',
+  '清晨的第一缕阳光落在帽尖上，它决定今天要……',
+  '树洞里有一封没有署名的信，小菇轻轻拆开……',
+  '天上的云排成了奇怪的形状，小菇数着数着……',
+  '小菇在口袋深处摸到了一颗亮晶晶的小石头……',
+  '傍晚的风带来一阵烤面包的香味，小菇顺着味道……',
+  '一只小蜗牛停在门口，问小菇要不要一起……',
+  '下雨了，小菇把帽子倒过来接住了一滴……'
+];
+
+function guestCap() {
+  var g = currentGuest();
+  return g ? capById(g.cap) : null;
+}
+function visitPayload(capId, msg, day) {
+  var d = day || todayKey();
+  var who = isValidCap(capId) ? capId : (state.active || 'blue');
+  var text = String(msg || pickOne(VISIT_MSGS, hashStr(d + '|' + who + '|' + state.coins))).slice(0, 36);
+  return { cap: who, msg: text, d: d };
+}
+
 // ---------- 工具 ----------
 function pad2(n) { return n < 10 ? '0' + n : '' + n; }
 function todayKey(d) {
@@ -168,6 +255,434 @@ function bondInfo(n) {
   var out = BOND_LEVELS[0];
   for (var i = 0; i < BOND_LEVELS.length; i++) if (n >= BOND_LEVELS[i].min) out = BOND_LEVELS[i];
   return out;
+}
+function bondLevelIdx(n) {
+  var idx = 0;
+  for (var i = 0; i < BOND_LEVELS.length; i++) if (n >= BOND_LEVELS[i].min) idx = i;
+  return idx;
+}
+function wearOpts(extra) {
+  var o = { grow: bondLevelIdx(state.petCount || 0), scarf: daysTogether() >= 7, bow: (state.streak || 0) >= 3 };
+  extra = extra || {};
+  for (var k in extra) o[k] = extra[k];
+  return o;
+}
+function pickOne(arr, seed) {
+  if (!arr || !arr.length) return '';
+  var i = seed === undefined ? Math.floor(Math.random() * arr.length) : (seed % arr.length);
+  return arr[i];
+}
+function parseLines(str) {
+  if (!str) return [];
+  var out = [];
+  var parts = String(str).split('|');
+  for (var i = 0; i < parts.length && out.length < 6; i++) {
+    var t = parts[i].replace(/\s+/g, ' ').trim();
+    if (t) out.push(t.slice(0, 18));
+  }
+  return out;
+}
+function todayEventIdx() {
+  return hashStr(todayKey() + '|' + slotIndex(new Date().getHours())) % LIFE_EVENTS.length;
+}
+function addOwnedCap(capId, day) {
+  if (!isValidCap(capId)) return false;
+  for (var i = 0; i < state.owned.length; i++) {
+    if (state.owned[i].cap === capId) return false;
+  }
+  state.owned.push({ cap: capId, day: day || todayKey() });
+  state.active = capId;
+  return true;
+}
+function hasClaimedGift(gid) {
+  if (!gid) return false;
+  for (var i = 0; i < state.claimedGifts.length; i++) if (state.claimedGifts[i] === gid) return true;
+  return false;
+}
+function markClaimedGift(gid) {
+  if (!gid) return;
+  state.claimedGifts.push(gid);
+  if (state.claimedGifts.length > 60) state.claimedGifts = state.claimedGifts.slice(-60);
+}
+function relayStarter(day) {
+  return RELAY_STARTERS[hashStr('relay|' + (day || todayKey())) % RELAY_STARTERS.length];
+}
+function daysUntil(dayKey) {
+  try {
+    var target = new Date(dayKey + 'T00:00:00').getTime();
+    var now = new Date();
+    var base = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return Math.round((target - base) / 86400000);
+  } catch (e) { return 0; }
+}
+function nextTermInfo() {
+  var now = new Date();
+  var y = now.getFullYear();
+  var best = null;
+  for (var i = 0; i < TERMS.length; i++) {
+    for (var add = 0; add <= 1; add++) {
+      var key = (y + add) + '-' + TERMS[i].md;
+      var d = daysUntil(key);
+      if (d >= 0 && (!best || d < best.days)) best = { term: TERMS[i], days: d, key: key };
+    }
+  }
+  return best || { term: TERMS[0], days: 0, key: '' };
+}
+function askText(title, placeholder, cb, defaultText) {
+  if (!WX.showModal) {
+    if (defaultText) cb(defaultText);
+    return;
+  }
+  try {
+    WX.showModal({
+      title: title,
+      editable: true,
+      placeholderText: placeholder || '',
+      success: function (res) {
+        if (res && res.confirm) {
+          var t = res.content ? String(res.content).trim() : '';
+          if (t) cb(t);
+          else if (defaultText) cb(defaultText);
+        }
+      }
+    });
+  } catch (e) {
+    if (defaultText) cb(defaultText);
+  }
+}
+function pushMoment(title, line, capId, shareKind, shareExtra) {
+  milestoneQueue.push({
+    title: title, line: line, cap: capId || state.active || 'blue',
+    shareKind: shareKind || 'daily', shareExtra: shareExtra || {}
+  });
+}
+function closeOtherPanels() {
+  ui.panel = '';
+  ui.milestone = null;
+  ui.visit = null;
+}
+function openShareSheet() { closeOtherPanels(); ui.panel = 'share'; }
+function openReport() { closeOtherPanels(); ui.panel = 'report'; }
+function openAnswer() {
+  var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+  askText('今日一问 · ' + dailyQuestion(), '写一句你的回答', function (text) {
+    if (!state.dailyAnswers || typeof state.dailyAnswers !== 'object') state.dailyAnswers = {};
+    state.dailyAnswers[todayKey()] = String(text).slice(0, 24);
+    save();
+    reportScore(true);
+    ui.answerText = state.dailyAnswers[todayKey()];
+    closeOtherPanels();
+    ui.panel = 'answered';
+  }, ans);
+}
+function openCompat(capId, incoming) {
+  closeOtherPanels();
+  var other = isValidCap(capId) ? capId : (CAPS[0] && CAPS[0].id) || 'blue';
+  ui.compat = { mine: state.active || 'blue', other: other, incoming: !!incoming };
+  ui.panel = 'compat';
+  if (incoming) showToast('朋友发起了合拍邀请，也算算你的吧');
+}
+function addRelayLine() {
+  var r = currentRelay();
+  if (r.lines.length >= 6) { showToast('故事已经够长啦，分享给朋友续写吧'); return; }
+  askText('接一句', '小菇接下来会遇到什么呢', function (text) {
+    r.lines.push(String(text).replace(/\s+/g, ' ').slice(0, 18));
+    state.relay = r;
+    save();
+  });
+}
+function shareRelay() {
+  var r = currentRelay();
+  var encoded = '';
+  for (var i = 0; i < r.lines.length && i < 6; i++) encoded += (i ? '|' : '') + r.lines[i];
+  doShare('relay', { lines: encoded });
+}
+function openRelay(day, lines) {
+  closeOtherPanels();
+  if (lines && lines.length) {
+    state.relay = { day: todayKey(), lines: lines.slice(0, 6) };
+  } else {
+    var r = currentRelay();
+    if (r.day !== todayKey()) r = { day: todayKey(), lines: [relayStarter(todayKey())] };
+    if (!r.lines.length) r.lines = [relayStarter(todayKey())];
+    state.relay = r;
+  }
+  save();
+  ui.panel = 'relay';
+}
+function quizIdxFor(day) {
+  return hashStr('quiz|' + (day || todayKey())) % QUIZ_BANK.length;
+}
+function quizFor(day) {
+  return QUIZ_BANK[quizIdxFor(day)];
+}
+var QUIZ_BANK = [
+  { q: '隐藏款小菇叫什么名字？', opts: ['莓果菇', '星夜菇', '桃桃菇'], ans: 1 },
+  { q: '小菇每天默认能贴几张便签？', opts: ['2 张', '3 张', '5 张'], ans: 1 },
+  { q: '拆到重复的小菇会补偿多少菇币？', opts: ['10 菇币', '15 菇币', '30 菇币'], ans: 1 },
+  { q: '每天第一次拆盲盒要花多少菇币？', opts: ['免费', '10 菇币', '30 菇币'], ans: 0 },
+  { q: '每日签到可以领多少菇币？', opts: ['10 菇币', '20 菇币', '30 菇币'], ans: 1 },
+  { q: '「桃桃菇」最喜欢做什么？', opts: ['爱探险', '爱写便签', '爱做饭'], ans: 1 },
+  { q: '一天有几个时段在陪伴小菇？', opts: ['4 个', '6 个', '8 个'], ans: 2 },
+  { q: '连续 10 抽保底会必定出现哪只小菇？', opts: ['星夜菇', '桃桃菇', '晴空菇'], ans: 0 },
+  { q: '哪种小菇「爱发呆」？', opts: ['薰衣菇', '奶黄菇', '苔苔菇'], ans: 0 },
+  { q: '拍合影时会拾到小物件吗？', opts: ['会', '不会', '只有雨天会'], ans: 0 }
+];
+function openQuiz(idx) {
+  closeOtherPanels();
+  idx = parseInt(idx, 10);
+  if (isNaN(idx) || idx < 0 || idx >= QUIZ_BANK.length) idx = quizIdxFor(todayKey());
+  ui.quiz = { qi: idx, pick: -1, result: '' };
+  ui.panel = 'quiz';
+}
+function answerQuiz(opt) {
+  if (!ui.quiz || ui.quiz.result) return;
+  var q = QUIZ_BANK[ui.quiz.qi];
+  ui.quiz.pick = opt;
+  if (opt === q.ans) {
+    if (tipOnce('quizReward:' + todayKey())) {
+      state.coins += 5;
+      ui.quiz.result = '答对啦！小菇给你 +5 菇币';
+    } else {
+      ui.quiz.result = '答对啦！今天的测验奖励已经领过啦';
+    }
+    save();
+  } else {
+    ui.quiz.result = '差一点点～正确答案是「' + q.opts[q.ans] + '」';
+  }
+}
+function openGiftPanel(q) {
+  var cap = capById(qVal(q, 'cap'));
+  var gid = qVal(q, 'gid') || ('g_' + cap.id + '_' + (qVal(q, 'd') || SHARE_DAY));
+  var day = qVal(q, 'd') || todayKey();
+  closeOtherPanels();
+  ui.giftPayload = { cap: cap.id, gid: gid, day: day, claimed: hasClaimedGift(gid), result: '' };
+  ui.panel = 'gift';
+  // 打开礼物页时立即展示，不用再点一次
+  if (!ui.giftPayload.claimed) claimGiftPayload();
+}
+function claimGiftPayload() {
+  var g = ui.giftPayload;
+  if (!g || g.claimed) return;
+  var cap = capById(g.cap);
+  if (addOwnedCap(g.cap, g.day || todayKey())) {
+    g.result = '「' + cap.name + '」来到你的菇窝啦，今天开始陪着你';
+    showToast('收下啦 · 新朋友 ' + cap.name);
+  } else {
+    state.coins += 15;
+    g.result = '你已经拥有「' + cap.name + '」啦，返还 +15 菇币';
+    showToast('已拥有同款 · 返还 +15 菇币');
+  }
+  markClaimedGift(g.gid);
+  g.claimed = true;
+  save();
+}
+function receiveVisit(q) {
+  var cap = capById(qVal(q, 'cap'));
+  var day = todayKey();
+  var msg = qVal(q, 'msg') || pickOne(VISIT_MSGS, hashStr(day + '|' + cap.id));
+  var spot = PHOTO_SPOTS[hashStr('visit|' + day + '|' + cap.id) % PHOTO_SPOTS.length];
+  var prop = spot.unlock;
+  var newProp = state.props.indexOf(prop) < 0;
+  if (newProp) state.props.push(prop);
+  state.guest = { cap: cap.id, d: day, msg: msg.slice(0, 40), prop: prop, newProp: newProp };
+  if (state.visits.length > 20) state.visits = state.visits.slice(-20);
+  state.visits.push({ cap: cap.id, d: day });
+  save();
+  closeOtherPanels();
+  ui.panel = 'visit';
+  showToast(cap.name + ' 来你家串门啦');
+}
+function giftShare() {
+  if (!ui.revealGift) return;
+  doShare('gift', { gid: ui.revealGift.id, cap: ui.revealGift.cap, d: ui.revealGift.d });
+}
+function openPosterPanel(mode) {
+  openPoster(mode, mode === 'postcard' ? pickOne(VISIT_MSGS) : '今天也要慢慢来呀');
+  closeOtherPanels();
+  ui.panel = 'poster';
+}
+function posterToFile() {
+  try {
+    if (canvas.toTempFilePathSync && ui.posterRect) {
+      var r = ui.posterRect;
+      var scale = dpr * K;
+      var x = Math.round(r.x * scale);
+      var y = Math.round((r.y + TOP) * scale);
+      var w = Math.round(r.w * scale);
+      var h = Math.round(r.h * scale);
+      var square = ui.poster && ui.poster.mode === 'sticker';
+      return canvas.toTempFilePathSync({
+        x: x, y: y, width: w, height: h,
+        destWidth: square ? 500 : 600,
+        destHeight: square ? 500 : 800
+      });
+    }
+  } catch (e) {}
+  return '';
+}
+function sharePoster() {
+  var file = posterToFile();
+  var kind = ui.poster && ui.poster.mode === 'postcard' ? 'postcard' : 'sticker';
+  doShare(kind, file ? { imageUrl: file } : {});
+}
+function savePoster() {
+  var file = posterToFile();
+  if (!file) { showToast('当前环境暂不支持保存图片，可以先转发给朋友'); return; }
+  saveImageToAlbum(file, '保存好啦，可以发给朋友或发圈啦');
+}
+function shareSticker() {
+  if (IS_SHELL) { showToast('当前环境暂不能生成图片，先在真机试试吧'); return; }
+  openPosterPanel('sticker');
+}
+function sharePostcard() {
+  if (IS_SHELL) { showToast('当前环境暂不能生成图片，先在真机试试吧'); return; }
+  openPosterPanel('postcard');
+}
+function closePoster() { ui.panel = ''; ui.poster = null; ui.posterRect = null; }
+function openVisitCompose() {
+  closeOtherPanels();
+  ui.visitMsg = pickOne(VISIT_MSGS);
+  ui.panel = 'visitCompose';
+}
+function sendVisit() {
+  var p = visitPayload(state.active || 'blue', ui.visitMsg, todayKey());
+  doShare('visit', { cap: p.cap, msg: p.msg, d: p.d });
+  ui.panel = '';
+  showToast('小菇带着这句话出门串门啦');
+}
+function currentGuest() {
+  var g = state.guest;
+  if (!g || typeof g !== 'object') return null;
+  if (!isValidCap(g.cap)) return null;
+  if (g.d && g.d !== todayKey()) return null;
+  return g;
+}
+function currentRelay() {
+  if (!state.relay || typeof state.relay !== 'object') state.relay = { day: todayKey(), lines: [] };
+  if (!state.relay.day) state.relay.day = todayKey();
+  if (!Array.isArray(state.relay.lines)) state.relay.lines = [];
+  return state.relay;
+}
+function openPoster(mode, msg) {
+  ui.poster = {
+    mode: mode || 'sticker',
+    line: pickOne(STICKER_LINES),
+    msg: msg || '今天也要慢慢来呀',
+    spotIdx: Math.floor(Math.random() * PHOTO_SPOTS.length),
+    cap: state.active || 'blue',
+    ownedIdx: 0
+  };
+  ui.posterRect = null;
+}
+function daysSince(dayKey) {
+  try {
+    return Math.max(1, Math.floor((Date.now() - new Date(dayKey + 'T00:00:00').getTime()) / 86400000) + 1);
+  } catch (e) { return 1; }
+}
+function daysTogether() { return daysSince(state.firstDay || todayKey()); }
+function dailyQuestion(day) {
+  return DAILY_QUESTIONS[hashStr('q|' + (day || todayKey())) % DAILY_QUESTIONS.length];
+}
+function termFor(day) {
+  var md = (day || todayKey()).slice(5);
+  for (var i = 0; i < TERMS.length; i++) if (TERMS[i].md === md) return TERMS[i];
+  return null;
+}
+function compatOf(a, b, day) {
+  var pair = a < b ? (a + '|' + b) : (b + '|' + a);
+  return 60 + (hashStr(pair + '|' + (day || todayKey())) % 41);
+}
+function newId(prefix) {
+  return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
+}
+function bumpStat(key) {
+  var td = todayKey();
+  if (!state.dailyStats || typeof state.dailyStats !== 'object') state.dailyStats = {};
+  var s = state.dailyStats[td];
+  if (!s) { s = { pets: 0, notes: 0, photos: 0, draws: 0 }; state.dailyStats[td] = s; }
+  s[key] = (s[key] || 0) + 1;
+  var keys = [];
+  for (var k in state.dailyStats) keys.push(k);
+  if (keys.length > 14) {
+    keys.sort();
+    while (keys.length > 14) delete state.dailyStats[keys.shift()];
+  }
+}
+function weeklyReport() {
+  var days = [], pets = 0, notes = 0, photos = 0, draws = 0;
+  var now = new Date();
+  for (var i = 6; i >= 0; i--) {
+    var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    var key = todayKey(d);
+    var s = (state.dailyStats && state.dailyStats[key]) || {};
+    var item = {
+      key: key,
+      label: (d.getMonth() + 1) + '/' + d.getDate(),
+      pets: s.pets || 0, notes: s.notes || 0, photos: s.photos || 0, draws: s.draws || 0
+    };
+    item.total = item.pets + item.notes + item.photos + item.draws;
+    days.push(item);
+    pets += item.pets; notes += item.notes; photos += item.photos; draws += item.draws;
+  }
+  return {
+    days: days, pets: pets, notes: notes, photos: photos, draws: draws,
+    total: pets + notes + photos + draws, daysCount: daysTogether()
+  };
+}
+function todaySnapshot() {
+  var si = slotIndex(new Date().getHours());
+  var evIdx = hashStr(todayKey() + '|' + si) % LIFE_EVENTS.length;
+  var photo = (state.photos && state.photos.length) ? state.photos[0].spot : '';
+  var bondIdx = 0;
+  for (var i = 0; i < BOND_LEVELS.length; i++) if (state.petCount >= BOND_LEVELS[i].min) bondIdx = i;
+  var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+  ans = String(ans).slice(0, 12);
+  return { d: todayKey(), c: (state.active || 'blue'), e: evIdx, p: photo, b: bondIdx, a: ans };
+}
+function todayPayload() {
+  try { return JSON.stringify(todaySnapshot()); } catch (e) { return ''; }
+}
+function tipOnce(key) {
+  if (!state.tips || typeof state.tips !== 'object') state.tips = {};
+  if (state.tips[key]) return false;
+  state.tips[key] = true;
+  return true;
+}
+function isValidCap(id) {
+  for (var i = 0; i < CAPS.length; i++) if (CAPS[i].id === id) return true;
+  return false;
+}
+function qVal(q, key) {
+  if (!q || q[key] === undefined || q[key] === null) return '';
+  var v = String(q[key]);
+  try { return decodeURIComponent(v); } catch (e) { return v; }
+}
+var milestoneQueue = [];
+function checkMilestones() {
+  var n = daysTogether();
+  var anniv = [7, 30, 100, 365];
+  var hitA = 0;
+  for (var i = 0; i < anniv.length; i++) if (n >= anniv[i]) hitA = anniv[i];
+  if (hitA && tipOnce('anniv:' + hitA)) {
+    var acap = capById(state.active || 'blue');
+    milestoneQueue.push({
+      title: '和' + acap.name + '相伴 ' + hitA + ' 天啦',
+      line: '慢日子走了 ' + hitA + ' 天，谢谢你一直都在',
+      cap: acap.id, shareKind: 'milestone', shareExtra: { n: hitA }
+    });
+  }
+  var st = [3, 7, 30];
+  var hitS = 0;
+  for (var j = 0; j < st.length; j++) if ((state.streak || 0) >= st[j]) hitS = st[j];
+  if (hitS && tipOnce('streak:' + hitS)) {
+    var scap = capById(state.active || 'blue');
+    milestoneQueue.push({
+      title: '连续陪伴 ' + hitS + ' 天啦',
+      line: '小菇每天都记得你来过',
+      cap: scap.id, shareKind: 'milestone', shareExtra: { n: hitS }
+    });
+  }
 }
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 function capById(id) {
@@ -208,6 +723,14 @@ function wrapText(str, maxW, size) {
   if (line) lines.push(line);
   return lines;
 }
+function fitText(str, maxW, size) {
+  ctx.font = 'normal ' + size + 'px ' + FONT;
+  str = String(str == null ? '' : str);
+  if (ctx.measureText(str).width <= maxW) return str;
+  var out = str;
+  while (out.length > 1 && ctx.measureText(out + '…').width > maxW) out = out.slice(0, -1);
+  return out + '…';
+}
 function drawTextLines(str, x, y, maxW, size, color, lineH, align, weight) {
   var lines = wrapText(str, maxW, size);
   for (var i = 0; i < lines.length; i++) {
@@ -234,7 +757,16 @@ var state = {
   freeDraw: true,
   lastSign: '',
   firstDay: todayKey(),
-  lastOpen: ''
+  lastOpen: '',
+  claimedGifts: [],
+  visits: [],
+  dailyAnswers: {},
+  dailyStats: {},
+  tips: {},
+  relay: { day: '', lines: [] },
+  streak: 0,
+  lastVisitDay: '',
+  guest: null
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -242,6 +774,14 @@ try {
     for (var k in state) if (raw[k] !== undefined) state[k] = raw[k];
   }
 } catch (e) {}
+if (!Array.isArray(state.claimedGifts)) state.claimedGifts = [];
+if (!Array.isArray(state.visits)) state.visits = [];
+if (!state.dailyAnswers || typeof state.dailyAnswers !== 'object') state.dailyAnswers = {};
+if (!state.dailyStats || typeof state.dailyStats !== 'object') state.dailyStats = {};
+if (!state.tips || typeof state.tips !== 'object') state.tips = {};
+if (!state.relay || typeof state.relay !== 'object') state.relay = { day: '', lines: [] };
+if (!Array.isArray(state.relay.lines)) state.relay.lines = [];
+if (!state.guest || typeof state.guest !== 'object') state.guest = null;
 function save() {
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
   reportScore(false);
@@ -249,11 +789,35 @@ function save() {
 
 // ---------- 微信能力：普通转发 ----------
 var SHARE_DAY = todayKey();
-function shareTitle(kind) {
+function shareTitle(kind, extra) {
   var cap = capById(state.active || 'blue');
   var slot = SLOTS[slotIndex(new Date().getHours())];
+  extra = extra || {};
   if (kind === 'unlock') return '终于遇见「' + cap.name + '」！它正在小菇的慢日子里过日子';
   if (kind === 'photo') return '带 ' + cap.name + ' 拍了张合影，今天的风很软～';
+  if (kind === 'gift') return '送你一顶「' + capById(extra.cap).name + '」，来收下这份小礼物吧';
+  if (kind === 'visit') return cap.name + ' 来你家串门啦，开开门吧';
+  if (kind === 'answer') return extra.a
+    ? '今日一问：' + dailyQuestion() + ' 我的答案是「' + extra.a + '」'
+    : '今日一问：' + dailyQuestion() + ' 我的答案是……';
+  if (kind === 'compat') return extra.pct
+    ? '今天我的 ' + cap.name + ' 和 ' + capById(extra.with).name + ' 合拍 ' + extra.pct + '%，你呢？'
+    : '今天我的 ' + cap.name + ' 和你合拍吗？来算一算';
+  if (kind === 'quiz') {
+    var zq = extra.qi !== undefined ? QUIZ_BANK[parseInt(extra.qi, 10) % QUIZ_BANK.length] : QUIZ_BANK[0];
+    return '小菇小测验：' + zq.q + ' 你能答对吗？';
+  }
+  if (kind === 'milestone') return '和 ' + cap.name + ' 相遇 ' + (extra.n || 1) + ' 天啦，慢日子还在继续';
+  if (kind === 'report') return '我的小菇这周走了 ' + (extra.n || 0) + ' 步慢日子，来看看周报';
+  if (kind === 'bond') return '我和 ' + cap.name + ' 的亲近度升到「' + (extra.bond || bondInfo(state.petCount).name) + '」啦';
+  if (kind === 'note') return '我的 ' + cap.name + ' 给便签回信啦，来听听它说了什么';
+  if (kind === 'term') { var tm = termFor(); return '今天' + (tm ? tm.name : '') + '，我的 ' + cap.name + ' 正在过慢日子'; }
+  if (kind === 'event') { var ev = LIFE_EVENTS[(parseInt(extra.e, 10) || 0) % LIFE_EVENTS.length]; return '我的小菇今天「' + ev.title + '」，你的呢？'; }
+  if (kind === 'sticker') return '我做了一张 ' + cap.name + ' 表情包，送你一张';
+  if (kind === 'postcard') return '寄给你一张 ' + cap.name + ' 的明信片，今天也要慢慢来';
+  if (kind === 'relay') return '我在写一个小菇故事，来接一句吧';
+  if (kind === 'thanks') return '谢谢你送的小菇，今天也被温柔到了';
+  if (kind === 'daily') return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
   return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
 }
 function shareImage() {
@@ -270,23 +834,59 @@ function shareImage() {
   } catch (e) {}
   return '';
 }
-function doShare(kind) {
-  var opts = {
-    title: shareTitle(kind),
-    query: 'scene=' + (kind || 'daily') + '&cap=' + (state.active || 'blue') + '&d=' + SHARE_DAY,
-    imageUrl: shareImage()
-  };
+function shareQuery(kind, extra) {
+  var q = 'scene=' + encodeURIComponent(kind || 'daily');
+  q += '&cap=' + encodeURIComponent(extra && extra.cap ? extra.cap : (state.active || 'blue'));
+  q += '&d=' + encodeURIComponent(extra && extra.d ? extra.d : SHARE_DAY);
+  if (extra) {
+    for (var k in extra) {
+      if (k === 'cap' || k === 'imageUrl' || k === 'd') continue;
+      if (extra[k] === undefined || extra[k] === null || extra[k] === '') continue;
+      q += '&' + k + '=' + encodeURIComponent(String(extra[k]));
+    }
+  }
+  return q;
+}
+function doShare(kind, extra) {
+  extra = extra || {};
+  var query = shareQuery(kind, extra);
+  var title = shareTitle(kind, extra);
+  var opts = { title: title, query: query, imageUrl: extra.imageUrl || shareImage() };
+  if (extra.imageUrl) opts.imageUrl = extra.imageUrl;
   try {
     if (WX.shareAppMessage) WX.shareAppMessage(opts);
-    else showToast('分享卡片：' + opts.title);
+    else showToast('分享卡片：' + title);
   } catch (e) { showToast('分享卡片已准备好'); }
+}
+function shareMenuQuery() {
+  return shareQuery('daily', {});
 }
 try {
   if (WX.showShareMenu) WX.showShareMenu({ menus: ['shareAppMessage'] });
   if (WX.onShareAppMessage) WX.onShareAppMessage(function () {
-    return { title: shareTitle('menu'), imageUrl: shareImage(), query: 'scene=menu' };
+    return { title: shareTitle('menu'), imageUrl: shareImage(), query: shareMenuQuery() };
   });
 } catch (e) {}
+function saveImageToAlbum(filePath, okTip) {
+  if (!filePath) { showToast('图片生成失败，换个方式分享吧'); return; }
+  if (WX.saveImageToPhotosAlbum) {
+    WX.saveImageToPhotosAlbum({
+      filePath: filePath,
+      success: function () { showToast(okTip || '已保存到相册'); },
+      fail: function () {
+        if (WX.showShareImageMenu) {
+          try { WX.showShareImageMenu({ path: filePath }); }
+          catch (e) { showToast('没有保存成功，请检查相册权限'); }
+        } else showToast('没有保存成功，请检查相册权限');
+      }
+    });
+  } else if (WX.showShareImageMenu) {
+    try { WX.showShareImageMenu({ path: filePath }); }
+    catch (e) { showToast('当前环境暂不支持保存图片'); }
+  } else {
+    showToast('当前环境暂不支持保存图片');
+  }
+}
 
 // ---------- 微信能力：激励视频（待开通流量主后替换真实 adUnitId） ----------
 var AD_UNIT_REWARDED = 'adunit-rewarded-placeholder';
@@ -340,19 +940,19 @@ try {
   }
 } catch (e) {}
 function scoreOf() {
-  var days = 1;
-  try {
-    days = Math.max(1, Math.floor((Date.now() - new Date(state.firstDay + 'T00:00:00').getTime()) / 86400000) + 1);
-  } catch (e) {}
-  return state.owned.length * 100 + unlockedScenes().length * 20 + days * 10 + Math.floor(state.petCount / 8);
+  return state.owned.length * 100 + unlockedScenes().length * 20 + daysTogether() * 10 + Math.floor(state.petCount / 8);
 }
 var lastReport = 0;
+var lastReportDay = '';
 function requestRank() {
   if (!openCtx) return;
   try {
     openCtx.postMessage({
       type: 'render',
       score: scoreOf(),
+      today: todaySnapshot(),
+      question: dailyQuestion(),
+      day: todayKey(),
       TOP: TOP, K: K, dpr: dpr, H: H, W: W, navH: navH,
       rankY: 128, rankH: Math.max(220, H - navH - 142),
       pixelW: canvas.width, pixelH: canvas.height
@@ -362,11 +962,16 @@ function requestRank() {
 function reportScore(force) {
   if (!WX.setUserCloudStorage) return;
   var now = Date.now();
-  if (!force && now - lastReport < 20000) return;
+  var td = todayKey();
+  if (!force && now - lastReport < 20000 && lastReportDay === td) return;
   lastReport = now;
+  lastReportDay = td;
   try {
     WX.setUserCloudStorage({
-      KVDataList: [{ key: 'guguScore', value: String(scoreOf()) }],
+      KVDataList: [
+        { key: 'guguScore', value: String(scoreOf()) },
+        { key: 'guguToday', value: todayPayload() }
+      ],
       success: function () { requestRank(); },
       fail: function () {}
     });
@@ -380,6 +985,27 @@ function dailyRefresh() {
     state.adCoinUsed = 0;
     state.adNoteUsed = 0;
     state.coins += 10;
+    // 连续陪伴：昨天来过则 +1，断了就从 1 重新开始
+    var y = new Date();
+    y.setDate(y.getDate() - 1);
+    var yKey = todayKey(y);
+    state.streak = state.lastVisitDay === yKey ? (state.streak || 0) + 1 : 1;
+    state.lastVisitDay = td;
+    // 清理过期的一问答案（保留最近 7 天）
+    if (state.dailyAnswers && typeof state.dailyAnswers === 'object') {
+      var ak = [];
+      for (var a in state.dailyAnswers) ak.push(a);
+      ak.sort();
+      while (ak.length > 7) delete state.dailyAnswers[ak.shift()];
+    }
+    // 串门的小菇只在当天出现
+    if (state.guest && state.guest.d !== td) state.guest = null;
+    if (state.relay && state.relay.day && state.relay.day !== td) state.relay = { day: td, lines: [] };
+    checkMilestones();
+    var tm = termFor(td);
+    if (tm && tipOnce('term:' + td)) {
+      pushMoment(tm.name + ' · 今日限定', tm.line, state.active || 'blue', 'term', {});
+    }
     save();
   }
 }
@@ -393,13 +1019,26 @@ var ui = {
   boxPhase: 'idle', // idle | shake | reveal
   boxTimer: 0,
   revealCap: null,
+  revealDup: false,
   isNew: false,
   inputOpen: false,
   notesScroll: 0,
   photoSpot: 0,
   toast: '',
   toastTimer: 0,
-  pendingReply: 0
+  pendingReply: 0,
+  pendingReplyId: '',
+  visit: null,
+  poster: null,
+  incoming: null,
+  panel: '',
+  compat: { mine: 'blue', other: 'blue', incoming: false },
+  quiz: { qi: 0, pick: -1, result: '' },
+  giftPayload: null,
+  posterRect: null,
+  milestone: null,
+  visitMsg: '',
+  answerText: ''
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -658,6 +1297,32 @@ function drawScene(x, y, w, h, scene, t) {
   ctx.strokeStyle = 'rgba(255,255,255,0.8)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+  // 节气/节日粒子：所有设备同一天看到同一场景（只画大场景，避免缩略图过密）
+  var tm = termFor();
+  if (tm && tm.fx && w >= 200) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    var fx = tm.fx;
+    var fcol = fx === 'snow' ? '#FFFFFF' : (fx === 'petal' ? '#F6CDD0' : (fx === 'leaf' ? '#E8B75B' : '#FFF1C4'));
+    for (var fi = 0; fi < 14; fi++) {
+      var s1 = randBy(fi * 7 + 13);
+      var s2 = randBy(fi * 11 + 5);
+      var px = x + s1 * w;
+      var py = y + ((s2 * h + t * (fx === 'snow' ? 16 : 22)) % h);
+      var sx2 = Math.sin(t * 1.4 + fi) * (fx === 'petal' ? 10 : 5);
+      ctx.globalAlpha = 0.55 + 0.35 * Math.sin(t * 2 + fi);
+      ctx.fillStyle = fcol;
+      if (fx === 'snow') {
+        ctx.beginPath(); ctx.arc(px + sx2, py, 1.6 + s2 * 1.2, 0, Math.PI * 2); ctx.fill();
+      } else if (fx === 'petal' || fx === 'leaf') {
+        ctx.beginPath(); ctx.ellipse(px + sx2, py, 3.2, 1.8, t * 0.6 + fi, 0, Math.PI * 2); ctx.fill();
+      } else {
+        var tw = Math.max(0, Math.sin(t * 2.4 + fi * 1.7));
+        ctx.beginPath(); ctx.arc(px + sx2, py, 1.2 + tw * 1.4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 }
 
 // ---------- 蘑菇绘制 ----------
@@ -768,8 +1433,11 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   // 嘴
   ctx.strokeStyle = '#8B6D5C'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
   ctx.beginPath();
+  if (opts.capMood === 'sleepy') mood = 'sleepy';
   if (mood === 'sleepy') {
     ctx.arc(0, 20, 2.5, 0, Math.PI);
+  } else if (mood === 'happy') {
+    ctx.arc(0, 15, 5, 0.15, Math.PI - 0.15);
   } else {
     ctx.arc(0, 17, 4, 0.2, Math.PI - 0.2);
   }
@@ -777,7 +1445,59 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
 
   // 道具
   var prop = opts.prop || '';
-  if (prop === 'pot') {
+  if (opts.grow >= 2) {
+    // 亲近度成长：熟悉后帽尖冒小芽，知己后开花
+    ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
+    ctx.fillStyle = '#9DC99B';
+    ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
+    if (opts.grow >= 3) {
+      ctx.fillStyle = '#F7D2C8';
+      ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#F5D98B';
+      ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  if (opts.scarf) {
+    // 相伴 7 天的小围巾
+    ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
+    ctx.fillStyle = '#E8837A';
+    fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
+  }
+  if (opts.bow) {
+    // 连续陪伴 3 天的小蝴蝶结
+    ctx.fillStyle = '#F7D98A';
+    ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#E8B75B';
+    ctx.beginPath(); ctx.arc(0, -66, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  if (prop === 'sprout') {
+    ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
+    ctx.fillStyle = '#9DC99B';
+    ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
+    if (opts.bloom) {
+      ctx.fillStyle = '#F7D2C8';
+      ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#F5D98B';
+      ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (prop === 'scarf') {
+    ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
+    ctx.fillStyle = '#E8837A';
+    fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
+  } else if (prop === 'bow') {
+    ctx.fillStyle = '#F7D98A';
+    ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#E8B75B';
+    ctx.beginPath(); ctx.arc(0, -66, 4.5, 0, Math.PI * 2); ctx.fill();
+  } else if (prop === 'pot') {
     fillRR(-44, 24, 26, 18, 5, '#C99078');
     ctx.strokeStyle = '#FFF5E6'; ctx.lineWidth = 2;
     var st = (t * 18) % 14;
@@ -823,17 +1543,51 @@ function drawHeader(sub) {
   ctx.fillRect(0, -TOP, W, H + TOP + BOT);
   text(sub || '小菇的慢日子', 18, 29, 20, C.ink, 'left', 'bold');
   var d = new Date();
-  text((d.getMonth() + 1) + '月' + d.getDate() + '日 ' + weekName(d), 18, 57, 11, C.ink2);
+  var dateLine = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + weekName(d);
+  if (daysTogether() >= 2) dateLine += ' · 第 ' + daysTogether() + ' 天';
+  text(dateLine, 18, 57, 11, C.ink2);
   // 避开右上角微信系统胶囊（y < 44 不放自定义控件）
   fillRR(W - 190, 46, 74, 24, 12, '#F8E9E1', '#EAD3C8', 1);
   text('✦ 晒一晒', W - 153, 58, 10.5, '#B06D5F', 'center', 'bold');
-  addHot(W - 190, 46, 74, 24, function () { doShare('daily'); });
+  addHot(W - 190, 46, 74, 24, function () { openShareSheet(); });
   fillRR(W - 108, 46, 90, 24, 12, '#FFF3DC', '#F0DFC0', 1);
   ctx.fillStyle = C.gold;
   ctx.beginPath(); ctx.arc(W - 94, 58, 6, 0, Math.PI * 2); ctx.fill();
   text('' + state.coins, W - 82, 58, 12.5, '#9A6E34', 'left', 'bold');
   ctx.strokeStyle = C.line; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, 74); ctx.lineTo(W, 74); ctx.stroke();
+}
+
+// 弹窗底部关闭按钮的通用命中区（所有覆盖层共用）
+function drawOverlayClose(y, fn) {
+  fillRR(150, y, 75, 26, 13, '#F3EAE0', C.line, 1);
+  text('关闭', 187, y + 13, 11, C.ink2, 'center', 'bold');
+  addHot(150, y, 75, 26, fn);
+}
+function drawOverlayTitle(title, sub, y) {
+  text(title, 187, y, 15, C.ink, 'center', 'bold');
+  if (sub) text(sub, 187, y + 22, 10.5, C.ink2, 'center');
+}
+function drawCardBox(x, y, w, h, border) {
+  fillRR(x + 2, y + 4, w, h, 20, 'rgba(74,59,50,0.16)');
+  fillRR(x, y, w, h, 20, C.paper, border || C.line, 1);
+}
+function drawDim(alpha) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(40,30,24,' + (alpha == null ? 0.36 : alpha) + ')';
+  ctx.fillRect(0, -TOP, W, H + TOP + BOT);
+  ctx.restore();
+}
+function drawStamp(x, y, textStr, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.14);
+  ctx.strokeStyle = color || '#D26E66';
+  ctx.lineWidth = 1.6;
+  rr(-30, -11, 60, 22, 5);
+  ctx.stroke();
+  text(textStr, 0, 0, 10, color || '#D26E66', 'center', 'bold');
+  ctx.restore();
 }
 
 function drawButton(x, y, w, h, label, bg, fg, size, fn) {
@@ -904,6 +1658,12 @@ function drawHome(t) {
   var ev = lifeEvent(daySeed);
   fillRR(28, cardY + 42, 118, 20, 10, 'rgba(255,253,249,0.92)');
   text('✦ ' + ev.title, 35, cardY + 52, 9.5, '#7A6353');
+  // 节气/节日胶囊（同一天所有设备一致）
+  var tm = termFor();
+  if (tm) {
+    fillRR(152, cardY + 42, 203, 20, 10, 'rgba(255,253,249,0.92)');
+    text(fitText('❋ ' + tm.name + ' · ' + tm.line, 190, 9.5), 162, cardY + 52, 9.5, '#7A6353');
+  }
 
   var mx = 187;
   var my = cardY + cardH * 0.56;
@@ -913,18 +1673,35 @@ function drawHome(t) {
              slot.scene === 'forest' ? 'pinecone' :
              slot.scene === 'night' ? 'blanket' :
              cap.rare ? 'star' : (si % 3 === 0 ? 'note' : '');
-  drawMushroom(mx, my, ms, cap, t, { prop: prop, mood: slot.mood === '困困' || slot.mood === '困乎乎' ? 'sleepy' : 'calm' });
+  drawMushroom(mx, my, ms, cap, t, wearOpts({ prop: prop, mood: slot.mood === '困困' || slot.mood === '困乎乎' ? 'sleepy' : 'calm' }));
+  // 来串门的好友小菇
+  var gc = guestCap();
+  if (gc) {
+    drawMushroom(mx + 92, my + 16, Math.max(0.5, ms * 0.62), gc, t + 1.3, { mood: 'happy', prop: 'note' });
+    fillRR(22, cardY + 66, 128, 22, 11, 'rgba(255,253,249,0.92)');
+    text(fitText('✿ ' + gc.name + ' 来串门啦', 104, 9.5), 28, cardY + 77, 9.5, '#7A6353');
+  } else {
+    // 今日一问入口
+    fillRR(22, cardY + 66, 152, 22, 11, 'rgba(255,253,249,0.92)');
+    var ansTxt = (state.dailyAnswers && state.dailyAnswers[todayKey()]) ? '已答：' + state.dailyAnswers[todayKey()] : dailyQuestion();
+    text(fitText('问 ' + ansTxt, 142, 9.5), 28, cardY + 77, 9.5, '#7A6353');
+    addHot(22, cardY + 66, 152, 22, function () { openAnswer(); });
+  }
   addHot(mx - 60, my - 75 * ms, 120, 130 * ms, function () {
     var before = bondInfo(state.petCount).name;
     state.petCount++;
     state.coins += 1;
     if (state.petCount % 8 === 0) state.coins += 5;
+    bumpStat('pets');
     save();
     burst(mx, my - 20, cap.hat, state.petCount % 8 === 0 ? 16 : 10);
     var after = bondInfo(state.petCount);
     if (after.name !== before) {
       burst(mx, my - 30, '#F5D98B', 18);
       showToast('亲近度升到「' + after.name + '」· ' + after.word);
+      if (tipOnce('bond:' + after.name)) {
+        pushMoment('亲近度升到「' + after.name + '」', after.word, state.active || 'blue', 'bond', { bond: after.name });
+      }
     } else {
       showToast(PET_LINES[state.petCount % PET_LINES.length] + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
     }
@@ -979,6 +1756,7 @@ function drawHome(t) {
     drawButton(194, by, 165, 46, '和它玩一下', '#EAF1E5', '#597A5C', 13, function () {
       state.coins += 3;
       state.petCount++;
+      bumpStat('pets');
       save();
       burst(mx, my - 20, '#E8B75B', 14);
       showToast('菇菇蹭了蹭你 · +3 菇币');
@@ -1019,12 +1797,16 @@ function doDraw(free) {
     else state.pity++;
     state.active = cap.id;
     ui.isNew = true;
+    ui.revealGift = null;
   } else {
     state.coins += 15;
     state.pity++;
     ui.isNew = false;
+    // 重复款可以转送给好友：带 gid 的礼物卡，好友打开即可领取
+    ui.revealGift = { id: newId('g'), cap: cap.id, d: todayKey() };
   }
   state.drawCount++;
+  bumpStat('draws');
   save();
   ui.revealCap = cap;
   ui.boxPhase = 'shake';
@@ -1060,7 +1842,7 @@ function drawBlind(t) {
     ctx.lineTo(bx + 45, by - 100); ctx.lineTo(bx + 90, by + 70); ctx.closePath(); ctx.fill();
     ctx.restore();
     fillRR(48, areaY + 20, 279, 214, 18, C.paper, cap.rare ? '#E8C97E' : C.line, cap.rare ? 2 : 1);
-    text(cap.rare ? '✦ 隐藏款 · 星夜菇来啦！' : (ui.isNew ? '新朋友来啦！' : '又见面啦 · 补偿 +15 菇币'),
+    text(cap.rare ? '✦ 隐藏款 · 星夜菇来啦！' : (ui.isNew ? '新朋友来啦！' : '又见面啦 · 补偿 +15 菇币，可转送'),
       187, areaY + 42, 12, cap.rare ? '#B88A38' : C.ink2, 'center', 'bold');
     if (cap.rare) {
       ctx.save();
@@ -1070,11 +1852,21 @@ function drawBlind(t) {
       ctx.setLineDash([]);
       ctx.restore();
     }
-    drawMushroom(bx, areaY + 112, 0.85, cap, t, { prop: cap.rare ? 'star' : '' });
+    drawMushroom(bx, areaY + 112, 0.85, cap, t, wearOpts({ prop: cap.rare ? 'star' : '' }));
     text(cap.name + ' · ' + cap.trait, 187, areaY + 172, 15, C.ink, 'center', 'bold');
-    drawButton(122, areaY + 192, 130, 28, '✦ 晒给朋友', '#F8E9E1', '#B06D5F', 11, function () {
-      doShare(cap.rare ? 'unlock' : 'daily');
-    });
+    var rl = ui.revealCap ? cap.id : '';
+    if (ui.revealGift && ui.revealGift.cap === rl) {
+      drawButton(30, areaY + 192, 150, 28, '✦ 送给朋友', '#F8E9E1', '#B06D5F', 11, function () {
+        doShare('gift', { gid: ui.revealGift.id, cap: ui.revealGift.cap, d: ui.revealGift.d });
+      });
+      drawButton(195, areaY + 192, 150, 28, '✦ 晒给朋友', '#F3EAE0', C.ink, 11, function () {
+        doShare(cap.rare ? 'unlock' : 'daily');
+      });
+    } else {
+      drawButton(122, areaY + 192, 130, 28, '✦ 晒给朋友', '#F8E9E1', '#B06D5F', 11, function () {
+        doShare(cap.rare ? 'unlock' : 'daily');
+      });
+    }
     addHot(48, areaY + 20, 279, 170, function () {
       if (ui.boxPhase === 'reveal') { ui.boxPhase = 'idle'; }
     });
@@ -1172,18 +1964,25 @@ function replyFor(msg) {
   var seed = hashStr(msg + todayKey());
   return REPLY_POOL[seed % REPLY_POOL.length];
 }
-function noteLimit() { return 3 + (state.adNoteBonus || 0); }
+function noteLimit() {
+  // 每天固定 3 张，当天看过一次激励视频则 +1（adNoteUsed 每日重置，不随历史累计）
+  return 3 + ((state.adNoteUsed || 0) >= 1 ? 1 : 0);
+}
 function postNote(msg) {
   if (countTodayNotes() >= noteLimit()) { showToast('今天的便签都用完啦，明天再写吧'); return; }
   var cap = capById(state.active || 'blue');
+  var noteId = newId('n');
   state.notes.unshift({
+    id: noteId,
     day: todayKey(),
     time: pad2(new Date().getHours()) + ':' + pad2(new Date().getMinutes()),
     from: '我', to: cap.name, text: msg, reply: ''
   });
   state.noteCount++;
+  bumpStat('notes');
   save();
   ui.pendingReply = 2.0;
+  ui.pendingReplyId = noteId;
   ui.inputOpen = false;
   showToast('便签贴好啦，它等会儿会看到');
 }
@@ -1245,7 +2044,6 @@ function drawNotes(t) {
       drawButton(16, H - navH - 54, 343, 42, '看视频再贴 1 张便签（' + state.adNoteUsed + '/1）', '#E8B75B', '#FFFFFF', 13, function () {
         watchAdFor(function () {
           state.adNoteUsed = (state.adNoteUsed || 0) + 1;
-          state.adNoteBonus = (state.adNoteBonus || 0) + 1;
           save();
           ui.inputOpen = true;
           showToast('多了一张便签，慢慢写');
@@ -1422,6 +2220,7 @@ function drawPhotoBook(y, t) {
   drawButton(205, pv + 62, 136, 34, '拍一张合影', C.pink, '#FFFFFF', 12, function () {
     var cap = capById(state.active || 'blue');
     state.photos.unshift({ spot: spot.id, spotName: spot.name, cap: cap.id, day: todayKey() });
+    bumpStat('photos');
     if (state.photos.length > 18) state.photos.pop();
     if (state.props.indexOf(spot.unlock) < 0) {
       state.props.push(spot.unlock);
@@ -1454,6 +2253,340 @@ function drawPhotoBook(y, t) {
   if (state.props.length > 0 && gy + 100 < H - navH) {
     text('拾到的小物件：' + state.props.join(' · '), 30, gy + 96, 10, '#9A7A5C');
   }
+}
+
+// ---------- 覆盖层与社交面板 ----------
+function drawShareSheet(t) {
+  drawDim(0.32);
+  var y0 = H - 330;
+  fillRR(-2, y0 - 8, W + 4, 330 + BOT + 10, 22, C.paper);
+  text('和好友一起玩', 187, y0 + 24, 15, C.ink, 'center', 'bold');
+  text('分享、串门、合拍，都是慢慢来的小事', 187, y0 + 44, 10, C.ink2, 'center');
+  var opts = [
+    { label: '晒小日子', icon: '晒', fn: function () { closeOtherPanels(); doShare('daily'); } },
+    { label: '今日事件', icon: '事', fn: function () { closeOtherPanels(); doShare('event', { e: todayEventIdx() }); } },
+    { label: '节气限定', icon: '节', fn: function () {
+      var tm = termFor();
+      if (!tm) { showToast('今天不是节气或节日哦'); return; }
+      closeOtherPanels();
+      doShare('term', {});
+    } },
+    { label: '表情包', icon: '图', fn: function () { shareSticker(); } },
+    { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
+    { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
+    { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
+    { label: '今日合拍', icon: '合', fn: function () { openCompat(''); } },
+    { label: '故事接龙', icon: '龙', fn: function () { openRelay(); } },
+    { label: '小菇小测验', icon: '测', fn: function () { openQuiz(); } },
+    { label: '本周周报', icon: '周', fn: function () { openReport(); } },
+    { label: '关闭', icon: '×', fn: function () { closeOtherPanels(); } }
+  ];
+  for (var i = 0; i < opts.length; i++) {
+    var col = i % 3, row = Math.floor(i / 3);
+    var bx = 16 + col * 117, by = y0 + 62 + row * 60;
+    var dimBg = opts[i].label === '关闭';
+    fillRR(bx, by, 109, 52, 14, dimBg ? '#EFE4D6' : '#F8F0E5', dimBg ? C.line : '#EADCC8', 1);
+    fillRR(bx + 10, by + 12, 28, 28, 9, dimBg ? '#D9C9B8' : C.pink);
+    text(opts[i].icon, bx + 24, by + 26, 12, '#FFFFFF', 'center', 'bold');
+    text(opts[i].label, bx + 48, by + 26, 10.5, dimBg ? C.ink2 : C.ink, 'left', 'bold');
+    (function (fn) {
+      addHot(bx, by, 109, 52, fn);
+    })(opts[i].fn);
+  }
+}
+
+function drawMilestonePanel(t) {
+  if (!ui.milestone) { closeOtherPanels(); return; }
+  var m = ui.milestone;
+  drawDim(0.36);
+  drawCardBox(30, 150, 315, 240);
+  var cap = capById(m.cap);
+  drawMushroom(187, 218, 0.62, cap, t, wearOpts({ mood: 'happy' }));
+  text(m.title, 187, 276, 15, C.ink, 'center', 'bold');
+  text(fitText(m.line, 270, 11), 187, 300, 11, C.ink2, 'center');
+  drawButton(50, 330, 130, 38, '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
+    var one = ui.milestone;
+    closeOtherPanels();
+    if (one) doShare(one.shareKind, one.shareExtra);
+  });
+  drawButton(195, 330, 130, 38, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+}
+
+function drawCompatPanel(t) {
+  var c = ui.compat || { mine: state.active || 'blue', other: (CAPS[0] && CAPS[0].id) };
+  var mine = capById(c.mine || state.active || 'blue');
+  var other = capById(c.other || CAPS[0].id);
+  var pct = compatOf(mine.id, other.id, todayKey());
+  drawDim(0.36);
+  drawCardBox(24, 140, 327, 330);
+  drawOverlayTitle('今日合拍', '看看两只小菇今天有多合拍', 170);
+  drawScene(44, 196, 130, 120, 'meadow', t);
+  drawMushroom(109, 264, 0.55, mine, t, wearOpts({ mood: 'happy' }));
+  drawScene(201, 196, 130, 120, 'meadow', t);
+  drawMushroom(266, 264, 0.55, other, t, { mood: 'happy' });
+  text('♥', 187, 256, 18, C.pink, 'center', 'bold');
+  text(pct + '%', 187, 340, 26, C.pink, 'center', 'bold');
+  text(mine.name + ' × ' + other.name + ' · 今日合拍', 187, 368, 11, C.ink2, 'center');
+  drawButton(42, 392, 138, 34, '换一只我的', '#EFE4D6', C.ink, 11, function () {
+    var owned = state.owned.length ? state.owned : [{ cap: state.active || 'blue' }];
+    var idx = 0;
+    for (var i = 0; i < owned.length; i++) if (owned[i].cap === mine.id) idx = i;
+    c.mine = owned[(idx + 1) % owned.length].cap;
+    ui.compat = c;
+  });
+  drawButton(195, 392, 138, 34, '换一只对方的', '#EFE4D6', C.ink, 11, function () {
+    var idx = 0;
+    for (var i = 0; i < CAPS.length; i++) if (CAPS[i].id === other.id) idx = i;
+    c.other = CAPS[(idx + 1) % CAPS.length].id;
+    ui.compat = c;
+  });
+  drawButton(42, 432, 291, 34, '✦ 把合拍分享给朋友', C.pink, '#FFFFFF', 12, function () {
+    doShare('compat', { cap: mine.id, with: other.id, pct: pct });
+  });
+  drawOverlayClose(472, function () { closeOtherPanels(); });
+}
+
+function drawRelayPanel() {
+  var r = currentRelay();
+  drawDim(0.36);
+  drawCardBox(24, 118, 327, 380);
+  drawOverlayTitle('故事接龙', '一人接一句，看看小菇会去哪里', 148);
+  var ly = 190;
+  for (var i = 0; i < r.lines.length && i < 5; i++) {
+    fillRR(44, ly - 16, 287, 44, 12, i % 2 ? '#FBF4E8' : '#FFF9E7', '#EFE3C6', 1);
+    text('' + (i + 1), 58, ly + 5, 10, C.ink2, 'center', 'bold');
+    drawTextLines(r.lines[i], 74, ly + 6, 245, 11, C.ink, 16, 'left');
+    ly += 52;
+  }
+  drawButton(44, ly + 4, 138, 34, '接一句', C.pink, '#FFFFFF', 12, function () { addRelayLine(); });
+  drawButton(194, ly + 4, 137, 34, '分享接龙', '#EAF1E5', '#597A5C', 12, function () { shareRelay(); });
+  drawOverlayClose(ly + 50, function () { closeOtherPanels(); });
+}
+
+function drawQuizPanel() {
+  var qz = ui.quiz || { qi: quizIdxFor(todayKey()), pick: -1, result: '' };
+  var q = QUIZ_BANK[qz.qi];
+  drawDim(0.36);
+  drawCardBox(24, 140, 327, 330);
+  drawOverlayTitle('小菇小测验', '答对可领一份小奖励哦', 170);
+  drawTextLines(q.q, 48, 214, 279, 13, C.ink, 20, 'left', 'bold');
+  for (var i = 0; i < q.opts.length; i++) {
+    var oy = 250 + i * 48;
+    var picked = qz.pick === i;
+    fillRR(44, oy, 287, 40, 12,
+      qz.result ? (i === q.ans ? '#EAF1E5' : (picked ? '#FBEDE6' : C.paper)) : (picked ? '#FBEDE6' : '#FBF4E8'),
+      picked || (qz.result && i === q.ans) ? C.pink : '#EADCC8', picked ? 1.8 : 1);
+    text(q.opts[i], 187, oy + 20, 12, C.ink, 'center', 'bold');
+    (function (idx) {
+      addHot(44, oy, 287, 40, function () {
+        if (qz.result) return;
+        answerQuiz(idx);
+      });
+    })(i);
+  }
+  if (qz.result) {
+    text(fitText(qz.result, 280, 11), 187, 402, 11, '#8A745F', 'center', 'bold');
+    drawButton(44, 418, 138, 30, '再测一题', '#F3EAE0', C.ink, 11, function () {
+      var n = Math.floor(Math.random() * QUIZ_BANK.length);
+      if (n === qz.qi) n = (n + 1) % QUIZ_BANK.length;
+      ui.quiz = { qi: n, pick: -1, result: '' };
+    });
+    drawButton(194, 418, 137, 30, '✦ 分享测验', '#F8E9E1', '#B06D5F', 11, function () {
+      doShare('quiz', { qi: qz.qi });
+    });
+  }
+  drawOverlayClose(474, function () { closeOtherPanels(); });
+}
+
+function drawGiftPanel(t) {
+  var g = ui.giftPayload;
+  if (!g) { closeOtherPanels(); return; }
+  var cap = capById(g.cap);
+  drawDim(0.36);
+  drawCardBox(28, 140, 319, 330);
+  drawOverlayTitle(g.claimed ? '朋友的礼物' : '收到一份小礼物', '', 170);
+  drawMushroom(187, 242, 0.75, cap, t, { prop: cap.rare ? 'star' : '' });
+  text('「' + cap.name + '」', 187, 306, 16, C.ink, 'center', 'bold');
+  text(cap.desc, 187, 330, 10, C.ink2, 'center');
+  text(fitText(g.result || (g.claimed ? '这份礼物已经被收下啦' : '朋友送来一顶小菇'), 280, 11), 187, 364, 11, '#8A745F', 'center', 'bold');
+  drawButton(44, 390, 138, 34, '回赠感谢卡', '#F8E9E1', '#B06D5F', 11, function () {
+    doShare('thanks', {});
+  });
+  drawButton(194, 390, 137, 34, '去抽盲盒', C.pink, '#FFFFFF', 11, function () {
+    closeOtherPanels();
+    ui.tab = 'blind';
+  });
+  drawOverlayClose(436, function () { closeOtherPanels(); });
+}
+
+function drawVisitPanel(t) {
+  var g = currentGuest();
+  if (!g) { closeOtherPanels(); return; }
+  var cap = capById(g.cap);
+  drawDim(0.36);
+  drawCardBox(28, 132, 319, 356);
+  drawOverlayTitle(cap.name + ' 来串门啦', '它今天在你家坐了一小会儿', 162);
+  drawScene(54, 190, 267, 150, 'meadow', t);
+  drawMushroom(187, 272, 0.68, cap, t, { mood: 'happy', prop: 'note' });
+  fillRR(50, 348, 275, 40, 14, '#FBF4E8', '#EADCC8', 1);
+  drawTextLines(g.msg || '今天也要慢慢来呀', 62, 368, 252, 11, C.ink, 15, 'center');
+  if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 406, 10, '#9A7A5C', 'center');
+  drawButton(44, 424, 138, 34, '我也去串门', '#EAF1E5', '#597A5C', 11, function () { openVisitCompose(); });
+  drawButton(194, 424, 137, 34, '收下啦', C.pink, '#FFFFFF', 11, function () { closeOtherPanels(); });
+  drawOverlayClose(464, function () { closeOtherPanels(); });
+}
+
+function drawVisitComposePanel(t) {
+  drawDim(0.36);
+  drawCardBox(28, 150, 319, 316);
+  drawOverlayTitle('去朋友家串门', '挑一句话，让小菇带过去', 180);
+  drawMushroom(187, 258, 0.6, capById(state.active || 'blue'), t, wearOpts({ mood: 'happy', prop: 'note' }));
+  fillRR(48, 300, 279, 48, 14, '#FBF4E8', '#EADCC8', 1);
+  drawTextLines(ui.visitMsg || '路过你的菇窝，留下一点今天的好心情', 187, 324, 255, 11, C.ink, 15, 'center');
+  drawButton(44, 362, 138, 32, '换一句话', '#EFE4D6', C.ink, 11, function () {
+    var i = 0;
+    for (var k = 0; k < VISIT_MSGS.length; k++) if (VISIT_MSGS[k] === ui.visitMsg) i = k;
+    ui.visitMsg = VISIT_MSGS[(i + 1) % VISIT_MSGS.length];
+  });
+  drawButton(194, 362, 137, 32, '自己写一句', '#EFE4D6', C.ink, 11, function () {
+    askText('串门留言', '写一句带给朋友的话', function (text) {
+      ui.visitMsg = String(text).slice(0, 36);
+    }, ui.visitMsg);
+  });
+  drawButton(44, 406, 287, 36, '✦ 出发串门', C.pink, '#FFFFFF', 13, function () { sendVisit(); });
+  drawOverlayClose(474, function () { closeOtherPanels(); });
+}
+
+function drawPosterPanel(t) {
+  var p = ui.poster;
+  if (!p) { closeOtherPanels(); return; }
+  drawDim(0.42);
+  var isSticker = p.mode === 'sticker';
+  var pw = isSticker ? 280 : 280;
+  var ph = isSticker ? 280 : 372;
+  var px = (W - pw) / 2;
+  var py = Math.max(100, (H - ph) / 2 - 30);
+  ui.posterRect = { x: px, y: py, w: pw, h: ph };
+  if (isSticker) {
+    fillRR(px + 2, py + 4, pw, ph, 26, 'rgba(40,30,24,0.25)');
+    fillRR(px, py, pw, ph, 26, '#FFF8EC', '#EADCC8', 2);
+    drawMushroom(px + pw / 2, py + 112, 0.95, capById(p.cap), t, wearOpts({ mood: 'happy' }));
+    fillRR(px + 28, py + 196, pw - 56, 38, 19, '#F8E9E1', '#EAD3C8', 1);
+    text(fitText(p.line, pw - 84, 13), px + pw / 2, py + 215, 13, '#B06D5F', 'center', 'bold');
+    text('一日一菇 · 小菇的慢日子', px + pw / 2, py + 256, 9.5, C.ink2, 'center');
+  } else {
+    fillRR(px + 2, py + 4, pw, ph, 16, 'rgba(40,30,24,0.25)');
+    fillRR(px, py, pw, ph, 16, '#FFF9EC', '#EADCC8', 2);
+    drawScene(px + 14, py + 14, pw - 28, 186, PHOTO_SPOTS[p.spotIdx].id, t);
+    drawMushroom(px + pw / 2, py + 160, 0.66, capById(p.cap), t, wearOpts({ mood: 'happy' }));
+    text(fitText(p.msg, pw - 44, 12), px + pw / 2, py + 232, 12, C.ink, 'center', 'bold');
+    text(p.line, px + pw / 2, py + 262, 10, C.ink2, 'center');
+    var d = new Date();
+    text((d.getMonth() + 1) + '月' + d.getDate() + '日 · 寄给朋友的小明信片', px + pw / 2, py + 296, 9.5, C.ink2, 'center');
+    ctx.strokeStyle = '#EFE3C6'; ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(px + 24, py + 316); ctx.lineTo(px + pw - 24, py + 316); ctx.stroke();
+    ctx.setLineDash([]);
+    fillRR(px + 24, py + 328, 62, 24, 9, '#F8E9E1', '#EAD3C8', 1);
+    text('✦ 一日一菇', px + 55, py + 340, 8.5, '#B06D5F', 'center', 'bold');
+  }
+  var by = py + ph + 14;
+  drawButton(30, by, 150, 36, isSticker ? '保存表情包' : '保存明信片', '#EAF1E5', '#597A5C', 12, function () { savePoster(); });
+  drawButton(195, by, 150, 36, '✦ 分享给朋友', C.pink, '#FFFFFF', 12, function () { sharePoster(); });
+  drawButton(30, by + 44, 150, 32, '换一句', '#EFE4D6', C.ink, 11, function () {
+    if (isSticker) ui.poster.line = pickOne(STICKER_LINES);
+    else ui.poster.msg = pickOne(VISIT_MSGS);
+  });
+  drawOverlayClose(by + 84, function () { closePoster(); });
+}
+
+function drawReportPanel(t) {
+  var r = weeklyReport();
+  drawDim(0.36);
+  drawCardBox(20, 118, 335, 400);
+  drawOverlayTitle('本周慢日子周报', '和 ' + capById(state.active || 'blue').name + ' 一起走过', 148);
+  var cx = 48, cy = 210, cw = 279, ch = 120;
+  var maxV = 1;
+  for (var i = 0; i < r.days.length; i++) if (r.days[i].total > maxV) maxV = r.days[i].total;
+  ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(cx, cy + ch); ctx.lineTo(cx + cw, cy + ch); ctx.stroke();
+  for (var j = 0; j < r.days.length; j++) {
+    var d = r.days[j];
+    var bw = 24, gap = (cw - bw * 7) / 6;
+    var bx = cx + j * (bw + gap);
+    var bh = Math.round((d.total / maxV) * (ch - 10));
+    fillRR(bx, cy + ch - bh, bw, bh, 6, d.total ? C.pink : '#EFE5D8');
+    text(d.label, bx + bw / 2, cy + ch + 14, 8.5, C.ink2, 'center');
+  }
+  text('点一点 ' + r.pets + ' · 便签 ' + r.notes + ' · 合影 ' + r.photos + ' · 盲盒 ' + r.draws, 187, 368, 10.5, C.ink, 'center', 'bold');
+  text('已相伴 ' + r.daysCount + ' 天 · 连续陪伴 ' + (state.streak || 1) + ' 天', 187, 390, 10.5, C.ink2, 'center');
+  drawButton(44, 414, 138, 34, '✦ 分享周报', C.pink, '#FFFFFF', 12, function () {
+    doShare('report', { n: r.total });
+  });
+  drawButton(194, 414, 137, 34, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  drawOverlayClose(458, function () { closeOtherPanels(); });
+}
+
+function drawAnsweredPanel(t) {
+  var ans = ui.answerText || '';
+  drawDim(0.36);
+  drawCardBox(24, 160, 327, 280);
+  drawOverlayTitle('今日一问', '', 192);
+  drawTextLines(dailyQuestion(), 48, 220, 279, 13, C.ink, 20, 'center', 'bold');
+  fillRR(44, 268, 287, 46, 14, '#FBF4E8', '#EADCC8', 1);
+  text(fitText('我的回答：' + ans, 260, 11.5), 187, 291, 11.5, '#8A745F', 'center', 'bold');
+  drawButton(44, 332, 138, 34, '✦ 分享答案', C.pink, '#FFFFFF', 12, function () {
+    doShare('answer', { a: ans });
+  });
+  drawButton(194, 332, 137, 34, '看看好友', '#EAF1E5', '#597A5C', 12, function () {
+    closeOtherPanels();
+    ui.tab = 'album';
+    ui.albumTab = 'rank';
+    reportScore(true);
+  });
+  drawOverlayClose(374, function () { closeOtherPanels(); });
+}
+
+function drawIncomingPanel(t) {
+  var inc = ui.incoming;
+  if (!inc) { closeOtherPanels(); return; }
+  drawDim(0.36);
+  drawCardBox(24, 150, 327, 300);
+  var cap = capById(inc.cap);
+  if (inc.kind === 'answer') {
+    drawOverlayTitle('好友的今日一问', cap.name + ' 的主人写道', 182);
+    drawTextLines(dailyQuestion(inc.d), 48, 226, 279, 12, C.ink, 18, 'center');
+    fillRR(44, 268, 287, 52, 14, '#FBF4E8', '#EADCC8', 1);
+    text(fitText('「' + (inc.a || '……') + '」', 260, 12), 187, 294, 12, '#8A745F', 'center', 'bold');
+    drawButton(44, 340, 287, 36, '我也答一句', C.pink, '#FFFFFF', 13, function () {
+      closeOtherPanels();
+      openAnswer();
+    });
+  } else {
+    drawOverlayTitle('来自朋友的小动态', '', 182);
+    drawTextLines(inc.title || '朋友在想你', 48, 240, 279, 13, C.ink, 20, 'center', 'bold');
+    drawButton(44, 340, 287, 36, '去看看', C.pink, '#FFFFFF', 13, function () { closeOtherPanels(); });
+  }
+  drawOverlayClose(394, function () { closeOtherPanels(); });
+}
+
+function drawPanels(t) {
+  if (!ui.panel) return;
+  // 全屏遮罩命中区：挡住底层页面的点击（面板自身的按钮在之后注册，优先命中）
+  addHot(0, 0, W, H + TOP + BOT, function () {});
+  if (ui.panel === 'share') drawShareSheet(t);
+  else if (ui.panel === 'milestone') drawMilestonePanel(t);
+  else if (ui.panel === 'compat') drawCompatPanel(t);
+  else if (ui.panel === 'relay') drawRelayPanel();
+  else if (ui.panel === 'quiz') drawQuizPanel();
+  else if (ui.panel === 'gift') drawGiftPanel(t);
+  else if (ui.panel === 'visit') drawVisitPanel(t);
+  else if (ui.panel === 'visitCompose') drawVisitComposePanel(t);
+  else if (ui.panel === 'poster') drawPosterPanel(t);
+  else if (ui.panel === 'report') drawReportPanel(t);
+  else if (ui.panel === 'answered') drawAnsweredPanel(t);
+  else if (ui.panel === 'incoming') drawIncomingPanel(t);
+  else closeOtherPanels();
 }
 
 // ---------- 粒子 ----------
@@ -1510,11 +2643,28 @@ function frame() {
   }
   if (ui.pendingReply > 0) {
     ui.pendingReply -= dt;
-    if (ui.pendingReply <= 0 && state.notes.length) {
-      state.notes[0].reply = replyFor(state.notes[0].text);
-      save();
-      burst(187, H - navH - 140, '#E8B75B', 8);
+    if (ui.pendingReply <= 0) {
+      var target = null;
+      for (var ni = 0; ni < state.notes.length; ni++) {
+        var nid = state.notes[ni].id || '';
+        if (!ui.pendingReplyId || nid === ui.pendingReplyId) { target = state.notes[ni]; break; }
+      }
+      if (!target && state.notes.length && !ui.pendingReplyId) target = state.notes[0];
+      if (target && !target.reply) {
+        target.reply = replyFor(target.text);
+        save();
+        burst(187, H - navH - 140, '#E8B75B', 8);
+        if (tipOnce('noteShare') && target.day === todayKey()) {
+          pushMoment('收到小菇的回信啦', '「' + target.reply + '」', state.active || 'blue', 'note', {});
+        }
+      }
+      ui.pendingReplyId = '';
     }
+  }
+  // 触发式分享提示：里程碑 / 节气 / 纪念日等排队弹出一张小卡片
+  if (!ui.panel && !ui.poster && !ui.milestone && milestoneQueue.length && ui.boxPhase !== 'shake') {
+    ui.milestone = milestoneQueue.shift();
+    ui.panel = 'milestone';
   }
 
   ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);
@@ -1526,6 +2676,7 @@ function frame() {
   else drawAlbum(anim.t);
   drawTabbar();
   drawParticles(Math.min(dt, 0.05));
+  drawPanels(anim.t);
   drawToast();
   scheduleFrame(frame);
 }
@@ -1561,16 +2712,73 @@ WX.onTouchEnd(function (e) {
 });
 
 var handledQueryKey = '';
+function handledKeyFor(q) {
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.a || '', q.lines || '', q.qi || ''].join('|');
+}
+function friendSceneHint(scene, capId) {
+  var cap = capById(gapCapFallback(capId));
+  var tm = termFor();
+  if (scene === 'milestone') return { kind: 'note', cap: cap.id, title: '朋友和 ' + cap.name + ' 的慢日子又长大了一点\n去陪陪你的小菇吧' };
+  if (scene === 'bond') return { kind: 'note', cap: cap.id, title: '朋友和 ' + cap.name + ' 更亲近啦\n你也去摸摸自己的小菇吧' };
+  if (scene === 'note') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 给便签回信啦\n写一张便签，听听你的小菇说什么' };
+  if (scene === 'report') return { kind: 'note', cap: cap.id, title: '朋友分享了这周的慢日子周报\n你的本周周报在“晒一晒”里' };
+  if (scene === 'thanks') return { kind: 'note', cap: cap.id, title: '朋友收到了你的小菇，给你回了一张感谢卡\n今天也被温柔到了' };
+  if (scene === 'sticker' || scene === 'postcard') return { kind: 'note', cap: cap.id, title: '朋友寄来了一张 ' + cap.name + ' 的卡片\n也做一张送给朋友吧' };
+  if (scene === 'term') return { kind: 'note', cap: cap.id, title: tm ? tm.name + ' · ' + tm.line : '今天是个特别的日子' };
+  if (scene === 'daily') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 正在过慢日子\n来看看你的小菇吧' };
+  return null;
+}
+function gapCapFallback(capId) { return isValidCap(capId) ? capId : 'blue'; }
 function handleLaunchQuery(q) {
-  if (!q || !q.scene || handledQueryKey === (q.d || q.scene)) return;
-  handledQueryKey = q.d || q.scene;
-  if (q.scene === 'unlock') {
+  if (!q || !q.scene) return;
+  var key = handledKeyFor(q);
+  if (handledQueryKey === key) return;
+  handledQueryKey = key;
+  var scene = qVal(q, 'scene');
+  var capId = qVal(q, 'cap');
+  if (scene === 'unlock') {
     ui.tab = 'blind';
     showToast('朋友遇见了新帽子，来看看你的盲盒吧');
-  } else if (q.scene === 'photo') {
+  } else if (scene === 'photo') {
     ui.tab = 'album';
     ui.albumTab = 'photos';
     showToast('朋友晒了一张合影，也去拍一张吧');
+  } else if (scene === 'gift') {
+    ui.tab = 'blind';
+    openGiftPanel(q);
+  } else if (scene === 'visit') {
+    ui.tab = 'home';
+    receiveVisit(q);
+  } else if (scene === 'answer') {
+    ui.tab = 'home';
+    ui.incoming = { kind: 'answer', cap: gapCapFallback(capId), a: qVal(q, 'a'), d: qVal(q, 'd') || todayKey() };
+    ui.panel = 'incoming';
+  } else if (scene === 'compat') {
+    ui.tab = 'home';
+    openCompat(capId, true);
+  } else if (scene === 'relay') {
+    ui.tab = 'home';
+    var lines = parseLines(qVal(q, 'lines'));
+    if (lines.length) openRelay(qVal(q, 'd'), lines);
+    else openRelay();
+  } else if (scene === 'quiz') {
+    ui.tab = 'home';
+    openQuiz(qVal(q, 'qi'));
+  } else if (scene === 'event') {
+    ui.tab = 'home';
+    var ev = LIFE_EVENTS[(parseInt(qVal(q, 'e'), 10) || 0) % LIFE_EVENTS.length];
+    ui.incoming = {
+      kind: 'note', cap: gapCapFallback(capId),
+      title: '朋友的小菇今天「' + ev.title + '」\n' + ev.line
+    };
+    ui.panel = 'incoming';
+  } else {
+    var hint = friendSceneHint(scene, capId);
+    if (hint) {
+      ui.tab = 'home';
+      ui.incoming = hint;
+      ui.panel = 'incoming';
+    }
   }
 }
 try { if (WX.getLaunchOptionsSync) handleLaunchQuery(WX.getLaunchOptionsSync().query); } catch (e) {}
