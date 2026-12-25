@@ -64,26 +64,24 @@
     return c;
   }
 
-  try {
-    var nativeCreateCanvas = wx.createCanvas;
-    if (!nativeCreateCanvas) {
-      wx.createCanvas = function () {
-        if (!bridge.canvas) bridge.canvas = makeCanvasProxy();
-        return bridge.canvas;
-      };
-    } else {
-      bridge.canvas = nativeCreateCanvas();
-    }
-    wx.onTouchStart = function (fn) { bridge.touch.start.push(fn); };
-    wx.onTouchMove = function (fn) { bridge.touch.move.push(fn); };
-    wx.onTouchEnd = function (fn) { bridge.touch.end.push(fn); };
-    wx.onShareAppMessage = function (fn) { bridge.shareHandler = fn; };
-    wx.shareAppMessage = function () {
-      wx.showToast({ title: '点右上角转发给朋友', icon: 'none' });
-    };
-    if (!wx.setUserCloudStorage) wx.setUserCloudStorage = function () {};
-    if (!wx.getOpenDataContext) wx.getOpenDataContext = function () { return null; };
-  } catch (e) {}
+  // 逐项安装，避免单个只读属性导致后续兼容层整体失效
+  function patch(key, fn) {
+    try { wx[key] = fn; } catch (e) {}
+  }
+  // 小程序壳始终使用页面上的 <canvas type="2d"> 节点，不能落到离屏画布
+  patch('createCanvas', function () {
+    if (!bridge.canvas) bridge.canvas = makeCanvasProxy();
+    return bridge.canvas;
+  });
+  patch('onTouchStart', function (fn) { bridge.touch.start.push(fn); });
+  patch('onTouchMove', function (fn) { bridge.touch.move.push(fn); });
+  patch('onTouchEnd', function (fn) { bridge.touch.end.push(fn); });
+  patch('onShareAppMessage', function (fn) { bridge.shareHandler = fn; });
+  patch('shareAppMessage', function () {
+    try { wx.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
+  });
+  if (!wx.setUserCloudStorage) patch('setUserCloudStorage', function () {});
+  if (!wx.getOpenDataContext) patch('getOpenDataContext', function () { return null; });
 
   bridge.attach = function (node) {
     bridge.realCanvas = node;

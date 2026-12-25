@@ -8,7 +8,8 @@ Page({
   },
 
   onLoad: function () {
-    require('../../game.js');
+    try { require('../../game.js'); }
+    catch (err) { console.error('[gugu] game bootstrap failed:', err); }
   },
 
   onReady: function () {
@@ -16,7 +17,11 @@ Page({
       .select('#gugu-canvas')
       .fields({ node: true, size: true })
       .exec(function (res) {
-        if (res && res[0] && res[0].node) bridge.attach(res[0].node);
+        if (res && res[0] && res[0].node) {
+          bridge.attach(res[0].node);
+        } else {
+          console.error('[gugu] canvas node not found', res);
+        }
       });
   },
 

@@ -1477,6 +1477,9 @@ function drawParticles(dt) {
 }
 
 // ---------- 主循环 ----------
+var scheduleFrame = typeof requestAnimationFrame === 'function'
+  ? requestAnimationFrame
+  : function (cb) { return setTimeout(function () { cb(Date.now()); }, 16); };
 var last = Date.now();
 function frame() {
   var now = Date.now();
@@ -1515,7 +1518,7 @@ function frame() {
   drawTabbar();
   drawParticles(Math.min(dt, 0.05));
   drawToast();
-  requestAnimationFrame(frame);
+  scheduleFrame(frame);
 }
 
 // ---------- 触控 ----------
