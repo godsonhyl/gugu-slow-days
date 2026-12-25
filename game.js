@@ -3767,19 +3767,54 @@ function shareCardSpec(kind, extra) {
   var active = capById(activeId);
   var single = function (capId, opts) { return [{ id: capId, dx: 0, s: 0.64, opts: opts || wearOpts({ mood: 'happy' }) }]; };
   var pair = function (aId, bId) { return [{ id: aId, dx: -74, s: 0.52, opts: wearOpts({ mood: 'happy' }) }, { id: bId, dx: 74, s: 0.52, opts: { mood: 'happy' } }]; };
-  var spec = { scene: scene, caps: single(activeId), tag: slot.name, title: active.name + ' 的慢日子', sub: slot.act, note: '第 ' + daysTogether() + ' 天 · 收集 ' + state.owned.length + '/' + CAPS.length + ' 只小菇', accent: '#B06D5F' };
+  var spec = shareCardBaseSpec(slot, activeId, single);
+  shareCardApplyKind(spec, kind, extra, { slot: slot, scene: scene, activeId: activeId, active: active, single: single, pair: pair });
+  return spec;
+}
+// 默认卡面：当前时段 + 当前小菇
+function shareCardBaseSpec(slot, activeId, single) {
+  return {
+    scene: slot.scene,
+    caps: single(activeId),
+    tag: slot.name,
+    title: capById(activeId).name + ' 的慢日子',
+    sub: slot.act,
+    note: '第 ' + daysTogether() + ' 天 · 收集 ' + state.owned.length + '/' + CAPS.length + ' 只小菇',
+    accent: '#B06D5F'
+  };
+}
+// 按 kind 改写卡面：一个大 switch 拆成几个小助手，按玩法类别分组
+function shareCardApplyKind(spec, kind, extra, h) {
+  if (shareCardKindVisit(spec, kind, extra, h)) return;
+  if (shareCardKindExchange(spec, kind, extra, h)) return;
+  if (shareCardKindRaise(spec, kind, extra, h)) return;
+  if (shareCardKindWishFriend(spec, kind, extra, h)) return;
+  if (shareCardKindDailyDiary(spec, kind, extra, h)) return;
+  if (shareCardKindQuizComic(spec, kind, extra, h)) return;
+  if (shareCardKindNightSun(spec, kind, extra, h)) return;
+  if (shareCardKindNy(spec, kind, extra, h)) return;
+  if (shareCardKindReport(spec, kind, extra, h)) return;
+  if (shareCardKindPoster(spec, kind, extra, h)) return;
+}
+// 串门 / 回程 / 礼物
+function shareCardKindVisit(spec, kind, extra, h) {
+  var activeId = h.activeId, active = h.active, single = h.single;
   if (kind === 'visit') {
     var vc = capById(activeId);
     spec.tag = '来串门';
     spec.title = vc.name + ' 来你家串门啦';
     spec.sub = extra.msg || '路过你的菇窝，留下一点今天的好心情';
     spec.note = '陪它做三件小事，再寄张回程卡吧';
-  } else if (kind === 'visitReturn') {
+    return true;
+  }
+  if (kind === 'visitReturn') {
     spec.tag = '回程卡';
     spec.title = active.name + ' 从朋友家回来啦';
     spec.sub = extra.msg || '今天也被好好照顾了';
     spec.note = '完成了 ' + (extra.acts || 0) + '/3 件小事';
-  } else if (kind === 'gift') {
+    return true;
+  }
+  if (kind === 'gift') {
     var gc = capById(extra.cap || activeId);
     spec.scene = 'meadow';
     spec.tag = '送你一只';
@@ -3787,7 +3822,14 @@ function shareCardSpec(kind, extra) {
     spec.sub = gc.trait + ' · ' + gc.desc;
     spec.note = '点开分享卡就能收下这份小礼物';
     spec.caps = single(gc.id, { mood: 'happy', prop: gc.rare ? 'star' : '' });
-  } else if (kind === 'exchange') {
+    return true;
+  }
+  return false;
+}
+// 换一换 / 协力
+function shareCardKindExchange(spec, kind, extra, h) {
+  var activeId = h.activeId, pair = h.pair;
+  if (kind === 'exchange') {
     var eo = capById(activeId), ew = capById(extra.want || CAPS[0].id);
     spec.scene = 'meadow';
     spec.tag = '换一换';
@@ -3796,15 +3838,19 @@ function shareCardSpec(kind, extra) {
     spec.note = '双方各得一只，换一换更开心';
     spec.caps = pair(eo.id, ew.id);
     spec.heart = true;
-  } else if (kind === 'exchangeDone') {
+    return true;
+  }
+  if (kind === 'exchangeDone') {
     var ew2 = capById(extra.want || activeId);
     spec.scene = 'meadow';
     spec.tag = '换好啦';
     spec.title = '「' + ew2.name + '」换回来啦';
     spec.sub = '多出来的一只变成了新朋友';
     spec.note = '去图鉴看看它吧';
-    spec.caps = single(ew2.id);
-  } else if (kind === 'coop' || kind === 'coopJoin') {
+    spec.caps = h.single(ew2.id);
+    return true;
+  }
+  if (kind === 'coop' || kind === 'coopJoin') {
     var cg = coopGoalById(extra.goal) || coopGoal();
     spec.scene = 'meadow';
     spec.tag = kind === 'coop' ? '协力邀请' : '加入协力';
@@ -3813,14 +3859,14 @@ function shareCardSpec(kind, extra) {
     spec.note = '双方进度相加达标，各得 +20 菇币';
     spec.caps = pair(activeId, 'red');
     spec.heart = false;
-  } else if (kind === 'wish' || kind === 'wishLit') {
-    spec.scene = 'sunset';
-    spec.tag = kind === 'wish' ? '心愿卡' : '点亮心愿';
-    spec.title = kind === 'wish' ? '我的小小心愿' : '帮你点亮心愿啦 ✦';
-    spec.sub = wishText(extra.id);
-    spec.note = kind === 'wish' ? '点一下「点亮」，把这份心意寄回来' : '谢谢你的点亮，心愿又亮了一点';
-    spec.caps = single(activeId);
-  } else if (kind === 'raiseBloom') {
+    return true;
+  }
+  return false;
+}
+// 合养小菇 / 慢递信
+function shareCardKindRaise(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind === 'raiseBloom') {
     var rbCap = capById(extra.rc || activeId);
     spec.scene = 'meadow';
     spec.tag = '开花啦';
@@ -3829,7 +3875,9 @@ function shareCardSpec(kind, extra) {
     spec.note = '一起养一只小菇，慢慢等它开花';
     spec.caps = single(rbCap.id, wearOpts({ mood: 'happy', prop: 'sprout', bloom: true }));
     spec.heart = true;
-  } else if (kind === 'raise' || kind === 'raiseJoin' || kind === 'raiseCare') {
+    return true;
+  }
+  if (kind === 'raise' || kind === 'raiseJoin' || kind === 'raiseCare') {
     var rcCap = capById(extra.rc || extra.cap || activeId);
     spec.scene = 'meadow';
     spec.caps = single(rcCap.id, wearOpts({ mood: 'happy', prop: 'sprout', bloom: kind === 'raiseCare' }));
@@ -3849,7 +3897,9 @@ function shareCardSpec(kind, extra) {
       spec.sub = '今天照顾了它 · 成长值' + (extra.mine ? ' ' + extra.mine : ' +1');
       spec.note = '离开花不远啦';
     }
-  } else if (kind === 'capsule' || kind === 'capsuleOpen') {
+    return true;
+  }
+  if (kind === 'capsule' || kind === 'capsuleOpen') {
     spec.scene = 'night';
     spec.tag = kind === 'capsule' ? '慢递信' : '拆开慢递信';
     spec.title = kind === 'capsule' ? '给你封了一封慢递信' : '拆开了一封慢递信';
@@ -3858,21 +3908,85 @@ function shareCardSpec(kind, extra) {
     spec.sub = kind === 'capsule' ? ('到 ' + capOpen.slice(0, 4) + ' 年 ' + capOpen.slice(5).replace('-', ' 月 ') + ' 日再拆开') : String(extra.msg || '写给未来的自己');
     spec.note = kind === 'capsule' ? '慢递信会在那一天提醒你' : '时间真的会回答很多事';
     spec.caps = single(activeId, { mood: 'happy', prop: 'mail' });
-  } else if (kind === 'diary') {
+    return true;
+  }
+  return false;
+}
+// 许愿 / 心愿 / 挑战 / 好运 / 默契问答
+function shareCardKindWishFriend(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind === 'wish' || kind === 'wishLit') {
+    spec.scene = 'sunset';
+    spec.tag = kind === 'wish' ? '心愿卡' : '点亮心愿';
+    spec.title = kind === 'wish' ? '我的小小心愿' : '帮你点亮心愿啦 ✦';
+    spec.sub = wishText(extra.id);
+    spec.note = kind === 'wish' ? '点一下「点亮」，把这份心意寄回来' : '谢谢你的点亮，心愿又亮了一点';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'challenge') {
+    var ch = challengeById(extra.ch) || todayChallenge();
+    spec.tag = '今日挑战';
+    spec.title = ch.title;
+    spec.sub = ch.line;
+    spec.note = '一起打卡 +5 菇币 · 连续 7 天 +15 菇币';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'lucky' || kind === 'luckBack') {
+    var lc = capById(extra.wcap || activeId);
+    spec.scene = 'night';
+    spec.tag = kind === 'lucky' ? '借点好运' : '借你好运';
+    spec.title = kind === 'lucky' ? '我想要「' + lc.name + '」' : '借你一点好运';
+    spec.sub = kind === 'lucky' ? '能借我一点好运吗？' : ('愿「' + lc.name + '」早点来到你菇窝');
+    spec.note = '好运能提升相遇机会';
+    spec.caps = single(lc.id, { mood: 'happy', prop: lc.rare ? 'star' : '' });
+    return true;
+  }
+  if (kind === 'compatQuiz') {
+    spec.scene = 'meadow';
+    spec.tag = '默契问答';
+    spec.title = '猜猜我的三件小事';
+    spec.sub = '看看我们有多默契';
+    spec.note = '3 道小题 · 看看你能猜中几题';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'compatQuizResult') {
+    var qother = capById(extra.with || 'yellow');
+    spec.scene = 'meadow';
+    spec.tag = '默契结果';
+    spec.title = '我们的默契度 ' + (extra.pct || 0) + '%';
+    spec.sub = extra.pct >= 80 ? '好默契呀，几乎每一题都猜中了' : (extra.pct >= 60 ? '挺有默契的，再多聊几句吧' : '还有一点距离，慢慢熟悉吧');
+    spec.note = '你也来测一测我们的默契吧';
+    spec.caps = h.pair(activeId, qother.id);
+    spec.heart = true;
+    return true;
+  }
+  return false;
+}
+// 日记 / 治愈 / 错过补录 / 节气 / 信件
+function shareCardKindDailyDiary(spec, kind, extra, h) {
+  var activeId = h.activeId, active = h.active, single = h.single;
+  if (kind === 'diary') {
     var dl = diaryLatest();
     spec.scene = dl.scene;
     spec.tag = '它的日记';
     spec.title = active.name + ' 慢慢过完的一天';
     spec.sub = dl.title + ' · ' + dl.line;
     spec.note = '点开看看它今天做了哪些小事';
-  } else if (kind === 'calm') {
+    return true;
+  }
+  if (kind === 'calm') {
     var calmIdx = hashStr('calm|' + todayKey() + '|' + activeId) % CALM_LINES.length;
     spec.scene = hashStr('calmscene|' + todayKey()) % 2 ? 'coffee' : 'meadow';
     spec.tag = '治愈一刻';
     spec.title = active.name + ' 的安静片刻';
     spec.sub = CALM_LINES[calmIdx];
     spec.note = '不赶时间，也很好';
-  } else if (kind === 'missed') {
+    return true;
+  }
+  if (kind === 'missed') {
     var mdays = (state.pendingMissed && state.pendingMissed.days) || [];
     var mfirst = mdays.length ? mdays[0] : null;
     var mpick = mfirst && mfirst.picks && mfirst.picks.length ? mfirst.picks[0] : diaryLatest();
@@ -3881,38 +3995,40 @@ function shareCardSpec(kind, extra) {
     spec.title = '你不在时，' + active.name + ' 也在慢慢过';
     spec.sub = (mfirst ? (mfirst.label || '') + ' · ' : '') + mpick.title + ' · ' + mpick.line;
     spec.note = '错过了 ' + (extra.n || (state.pendingMissed && state.pendingMissed.missed) || 1) + ' 天，它每天都有好好过日子';
-  } else if (kind === 'challenge') {
-    var ch = challengeById(extra.ch) || todayChallenge();
-    spec.tag = '今日挑战';
-    spec.title = ch.title;
-    spec.sub = ch.line;
-    spec.note = '一起打卡 +5 菇币 · 连续 7 天 +15 菇币';
+    return true;
+  }
+  if (kind === 'letter' || kind === 'letterReply') {
+    spec.tag = kind === 'reply' || kind === 'letterReply' ? '回你一张小纸条' : '给你留了一张小纸条';
+    spec.title = String(extra.msg || '今天也要慢慢来呀').slice(0, 16);
+    spec.sub = kind === 'letterReply' ? '朋友回你一张小纸条，慢慢读' : '朋友寄来一张小纸条，慢慢读';
+    spec.note = '打开小邮局回一句吧';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
+    return true;
+  }
+  if (kind === 'termcard') {
+    var tm = termByMd(extra.md) || termFor();
+    spec.tag = tm ? tm.name : '节气卡';
+    spec.title = tm ? '「' + tm.name + '」节气明信片' : '寄给你一张节气明信片';
+    spec.sub = extra.wish || (tm ? tm.line : '今天也要慢慢来呀');
+    spec.note = '点开可以点亮这枚节气印记';
     spec.caps = single(activeId);
-  } else if (kind === 'lucky' || kind === 'luckBack') {
-    var lc = capById(extra.wcap || activeId);
-    spec.scene = 'night';
-    spec.tag = kind === 'lucky' ? '借点好运' : '借你好运';
-    spec.title = kind === 'lucky' ? '我想要「' + lc.name + '」' : '借你一点好运';
-    spec.sub = kind === 'lucky' ? '能借我一点好运吗？' : ('愿「' + lc.name + '」早点来到你菇窝');
-    spec.note = '好运能提升相遇机会';
-    spec.caps = single(lc.id, { mood: 'happy', prop: lc.rare ? 'star' : '' });
-  } else if (kind === 'compatQuiz') {
-    spec.scene = 'meadow';
-    spec.tag = '默契问答';
-    spec.title = '猜猜我的三件小事';
-    spec.sub = '看看我们有多默契';
-    spec.note = '3 道小题 · 看看你能猜中几题';
+    return true;
+  }
+  if (kind === 'term') {
+    var tm2 = termFor();
+    spec.tag = '节气限定';
+    spec.title = tm2 ? tm2.name : '今天是个特别的日子';
+    spec.sub = tm2 ? tm2.line : '慢慢过好今天';
+    spec.note = '节气当天打开小日子，会点亮一枚节气印记';
     spec.caps = single(activeId);
-  } else if (kind === 'compatQuizResult') {
-    var qother = capById(extra.with || 'yellow');
-    spec.scene = 'meadow';
-    spec.tag = '默契结果';
-    spec.title = '我们的默契度 ' + (extra.pct || 0) + '%';
-    spec.sub = extra.pct >= 80 ? '好默契呀，几乎每一题都猜中了' : (extra.pct >= 60 ? '挺有默契的，再多聊几句吧' : '还有一点距离，慢慢熟悉吧');
-    spec.note = '你也来测一测我们的默契吧';
-    spec.caps = pair(activeId, qother.id);
-    spec.heart = true;
-  } else if (kind === 'comic' || kind === 'comicNext') {
+    return true;
+  }
+  return false;
+}
+// 小剧场 / 小测验 / 事件 / 便签
+function shareCardKindQuizComic(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single, active = h.active;
+  if (kind === 'comic' || kind === 'comicNext') {
     var ccap = capById(extra.cap || activeId);
     spec.scene = SLOTS[hashStr((extra.d || todayKey()) + '|comicslot') % SLOTS.length].scene;
     spec.tag = kind === 'comic' ? '四格小剧场' : '小剧场接龙';
@@ -3920,27 +4036,87 @@ function shareCardSpec(kind, extra) {
     spec.sub = kind === 'comic' ? (extra.line || '小菇在慢慢过完今天') : (extra.next || '小菇又遇见了一件新鲜事');
     spec.note = kind === 'comic' ? '点开看看四格故事，也来接一格吧' : '下一格写好了，回信告诉 TA';
     spec.caps = single(ccap.id);
-  } else if (kind === 'night') {
+    return true;
+  }
+  if (kind === 'quiz') {
+    var zq = QUIZ_BANK[(parseInt(extra.qi, 10) || 0) % QUIZ_BANK.length];
+    spec.tag = '小菇小测验';
+    spec.title = zq.q;
+    spec.sub = '你能答对吗？答对 +5 菇币';
+    spec.note = '来挑战一下今日小测验吧';
+    return true;
+  }
+  if (kind === 'relay') {
+    var rlines = parseLines(extra.lines);
+    spec.tag = '故事接龙';
+    spec.title = '来接一句小菇的故事吧';
+    spec.sub = rlines.length ? rlines[0] : relayStarter(extra.d || todayKey());
+    spec.note = '一人接一句，看看小菇会去哪里';
+    return true;
+  }
+  if (kind === 'event') {
+    var ev = LIFE_EVENTS[(parseInt(extra.e, 10) || 0) % LIFE_EVENTS.length];
+    spec.tag = '今日小事件';
+    spec.title = ev.title;
+    spec.sub = ev.line;
+    spec.note = '你的小菇今天遇到什么了呢？';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'note') {
+    spec.tag = '便签回信';
+    spec.title = active.name + ' 给便签回信啦';
+    spec.sub = '来听听它对你说的话';
+    spec.note = '写一张便签，听听你的小菇说什么';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
+    return true;
+  }
+  if (kind === 'answer') {
+    spec.tag = '今日一问';
+    spec.title = dailyQuestion(extra.d);
+    spec.sub = extra.a ? '我的回答：' + extra.a : '我的答案是……';
+    spec.note = '点开也答一句，看看我们想的一样吗';
+    spec.caps = single(activeId, { mood: 'happy', prop: 'note' });
+    return true;
+  }
+  if (kind === 'unlock') {
+    spec.tag = '新朋友';
+    spec.title = '终于遇见「' + active.name + '」';
+    spec.sub = active.trait + ' · ' + active.desc;
+    spec.note = '它开始在慢日子里陪着你';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: active.rare ? 'star' : '' }));
+    return true;
+  }
+  return false;
+}
+// 晚安卡 / 早起回信 / 看日落
+function shareCardKindNightSun(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind === 'night') {
     spec.scene = 'night';
     spec.tag = '晚安卡';
     spec.title = '晚安呀';
     spec.sub = extra.msg || '今天辛苦啦，明天也会是软软的一天';
     spec.note = '回一张早安回信，明天早上送到你手里';
     spec.caps = single(activeId, { mood: 'sleepy', prop: 'blanket' });
-  } else if (kind === 'morning') {
+    return true;
+  }
+  if (kind === 'morning') {
     spec.scene = 'morning';
     spec.tag = '早安回信';
     spec.title = '早安回信来啦';
     spec.sub = extra.msg || '早安呀，新的一天慢慢来';
     spec.note = '新的一天也要好好过呀';
     spec.caps = single(activeId);
-  } else if (kind === 'sunset' || kind === 'sunsetJoin') {
+    return true;
+  }
+  if (kind === 'sunset' || kind === 'sunsetJoin') {
     spec.scene = 'sunset';
     spec.tag = kind === 'sunset' ? '一起看日落' : '陪你看日落';
     spec.title = kind === 'sunset' ? '一起来看今天的橘子日落吧' : '我陪你看了日落';
     spec.sub = kind === 'sunset' ? '坐一会儿就好，两分钟也够' : '今天的天空真好看';
     spec.note = '朋友点开分享卡就能陪你一起看';
-    spec.caps = kind === 'sunset' ? single(activeId) : pair(activeId, 'yellow');
+    spec.caps = kind === 'sunset' ? single(activeId) : h.pair(activeId, 'yellow');
     if (kind === 'sunsetJoin') {
       spec.title = '我也陪你看了今天的日落';
       spec.sub = '两个人看同一片橘子色的天，真好';
@@ -3948,101 +4124,14 @@ function shareCardSpec(kind, extra) {
       spec.title = '我们刚一起看完日落啦 ✦';
       spec.sub = '今天的天空真好看';
     }
-  } else if (kind === 'letter' || kind === 'letterReply') {
-    spec.tag = kind === 'reply' || kind === 'letterReply' ? '回你一张小纸条' : '给你留了一张小纸条';
-    spec.title = String(extra.msg || '今天也要慢慢来呀').slice(0, 16);
-    spec.sub = kind === 'letterReply' ? '朋友回你一张小纸条，慢慢读' : '朋友寄来一张小纸条，慢慢读';
-    spec.note = '打开小邮局回一句吧';
-    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
-  } else if (kind === 'termcard') {
-    var tm = termByMd(extra.md) || termFor();
-    spec.tag = tm ? tm.name : '节气卡';
-    spec.title = tm ? '「' + tm.name + '」节气明信片' : '寄给你一张节气明信片';
-    spec.sub = extra.wish || (tm ? tm.line : '今天也要慢慢来呀');
-    spec.note = '点开可以点亮这枚节气印记';
-    spec.caps = single(activeId);
-  } else if (kind === 'answer') {
-    spec.tag = '今日一问';
-    spec.title = dailyQuestion(extra.d);
-    spec.sub = extra.a ? '我的回答：' + extra.a : '我的答案是……';
-    spec.note = '点开也答一句，看看我们想的一样吗';
-    spec.caps = single(activeId, { mood: 'happy', prop: 'note' });
-  } else if (kind === 'event') {
-    var ev = LIFE_EVENTS[(parseInt(extra.e, 10) || 0) % LIFE_EVENTS.length];
-    spec.tag = '今日小事件';
-    spec.title = ev.title;
-    spec.sub = ev.line;
-    spec.note = '你的小菇今天遇到什么了呢？';
-    spec.caps = single(activeId);
-  } else if (kind === 'compat') {
-    var otherC = capById(extra.with || CAPS[0].id);
-    spec.scene = 'meadow';
-    spec.tag = '今日合拍';
-    spec.title = active.name + ' × ' + otherC.name;
-    spec.sub = '今日合拍度 ' + (extra.pct || '') + '%';
-    spec.note = '两只小菇今天也很合拍';
-    spec.caps = pair(activeId, otherC.id);
-    spec.heart = true;
-  } else if (kind === 'milestone') {
-    spec.tag = '纪念日';
-    spec.title = '和 ' + active.name + ' 相遇 ' + (extra.n || 1) + ' 天啦';
-    spec.sub = '慢日子还在继续，谢谢你一直都在';
-    spec.note = '已相伴 ' + daysTogether() + ' 天';
-    spec.caps = single(activeId);
-  } else if (kind === 'bond') {
-    spec.tag = '亲近度';
-    spec.title = '亲近度升到「' + (extra.bond || bondInfo(state.petCount).name) + '」啦';
-    spec.sub = bondInfo(state.petCount).word;
-    spec.note = '轻轻摸摸它，会更亲近一点';
-    spec.caps = single(activeId);
-  } else if (kind === 'note') {
-    spec.tag = '便签回信';
-    spec.title = active.name + ' 给便签回信啦';
-    spec.sub = '来听听它对你说的话';
-    spec.note = '写一张便签，听听你的小菇说什么';
-    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
-  } else if (kind === 'term') {
-    var tm2 = termFor();
-    spec.tag = '节气限定';
-    spec.title = tm2 ? tm2.name : '今天是个特别的日子';
-    spec.sub = tm2 ? tm2.line : '慢慢过好今天';
-    spec.note = '节气当天打开小日子，会点亮一枚节气印记';
-    spec.caps = single(activeId);
-  } else if (kind === 'quiz') {
-    var zq = QUIZ_BANK[(parseInt(extra.qi, 10) || 0) % QUIZ_BANK.length];
-    spec.tag = '小菇小测验';
-    spec.title = zq.q;
-    spec.sub = '你能答对吗？答对 +5 菇币';
-    spec.note = '来挑战一下今日小测验吧';
-  } else if (kind === 'report') {
-    spec.tag = '本周周报';
-    spec.title = '这一周的慢日子';
-    spec.sub = '共有 ' + (extra.n || 0) + ' 步慢日子 · 连续陪伴 ' + (state.streak || 1) + ' 天';
-    spec.note = '点开看看朋友这一周都在做什么';
-    spec.caps = single(activeId);
-  } else if (kind === 'month') {
-    spec.tag = '月度手账';
-    var mkey = String(extra.m || '');
-    spec.title = (mkey.length >= 7 ? mkey.slice(5).replace('-', ' ') : '本月') + ' 月慢日子手账';
-    spec.sub = '一个月里，有 ' + (extra.act || 0) + ' 天在慢慢过';
-    spec.note = '点开看看这个月的每一天';
-    spec.caps = single(activeId);
-  } else if (kind === 'year') {
-    var yr2 = yearReport();
-    spec.tag = '年度报告';
-    spec.title = (extra.y || yr2.y) + ' 年慢日子报告';
-    spec.sub = '慢慢走过 ' + yr2.days + ' 天 · 相遇 ' + yr2.caps + ' 只小菇';
-    spec.note = '谢谢这一年有你陪小菇慢慢过';
-    spec.caps = single(yr2.favCap || activeId, wearOpts({ mood: 'happy', prop: 'star' }));
-  } else if (kind === 'sign') {
-    var sgd = signById(extra.sg) || signOf();
-    spec.scene = 'sunset';
-    spec.tag = '每日一签';
-    spec.title = '今日一签 · ' + sgd.t;
-    spec.sub = sgd.n;
-    spec.note = sgd.g;
-    spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
-  } else if (kind === 'nyCountdown') {
+    return true;
+  }
+  return false;
+}
+// 跨年倒计时 / 新年愿望瓶
+function shareCardKindNy(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind === 'nyCountdown') {
     var nycd = nyCountdownOf(extra.ny) || nyCountdown();
     spec.scene = nycd && nycd.md === '01-01' ? 'meadow' : 'night';
     spec.tag = nycd ? (nycd.md === '01-01' ? '新年快乐' : (nycd.md === '12-31' ? '跨年夜' : '跨年倒计时')) : '跨年倒计时';
@@ -4050,7 +4139,9 @@ function shareCardSpec(kind, extra) {
     spec.sub = nycd ? nycd.line : '这一年慢慢走完啦';
     spec.note = '新的一年，也要一起慢慢过';
     spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: nycd && nycd.md === '01-01' ? 'star' : 'blanket' }));
-  } else if (kind === 'nyWish') {
+    return true;
+  }
+  if (kind === 'nyWish') {
     spec.scene = 'seaside';
     spec.tag = '新年愿望瓶';
     spec.title = '一个新年愿望，装在瓶子里';
@@ -4058,7 +4149,9 @@ function shareCardSpec(kind, extra) {
     spec.note = '点开「捞一捞」，寄回一句新年祝福';
     spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
     spec.heart = true;
-  } else if (kind === 'nyBless') {
+    return true;
+  }
+  if (kind === 'nyBless') {
     spec.scene = 'seaside';
     spec.tag = '捞到愿望啦';
     spec.title = '捞到了你的新年愿望';
@@ -4066,48 +4159,120 @@ function shareCardSpec(kind, extra) {
     spec.note = '把这份心意收下吧';
     spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'star' }));
     spec.heart = true;
-  } else if (kind === 'relay') {
-    var rlines = parseLines(extra.lines);
-    spec.tag = '故事接龙';
-    spec.title = '来接一句小菇的故事吧';
-    spec.sub = rlines.length ? rlines[0] : relayStarter(extra.d || todayKey());
-    spec.note = '一人接一句，看看小菇会去哪里';
-  } else if (kind === 'unlock') {
-    spec.tag = '新朋友';
-    spec.title = '终于遇见「' + active.name + '」';
-    spec.sub = active.trait + ' · ' + active.desc;
-    spec.note = '它开始在慢日子里陪着你';
-    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: active.rare ? 'star' : '' }));
-  } else if (kind === 'photo') {
+    return true;
+  }
+  return false;
+}
+// 周报 / 月账 / 年报 / 一签 / 每日一签之外的数据卡
+function shareCardKindReport(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind === 'report') {
+    spec.tag = '本周周报';
+    spec.title = '这一周的慢日子';
+    spec.sub = '共有 ' + (extra.n || 0) + ' 步慢日子 · 连续陪伴 ' + (state.streak || 1) + ' 天';
+    spec.note = '点开看看朋友这一周都在做什么';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'month') {
+    spec.tag = '月度手账';
+    var mkey = String(extra.m || '');
+    spec.title = (mkey.length >= 7 ? mkey.slice(5).replace('-', ' ') : '本月') + ' 月慢日子手账';
+    spec.sub = '一个月里，有 ' + (extra.act || 0) + ' 天在慢慢过';
+    spec.note = '点开看看这个月的每一天';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'year') {
+    var yr2 = yearReport();
+    spec.tag = '年度报告';
+    spec.title = (extra.y || yr2.y) + ' 年慢日子报告';
+    spec.sub = '慢慢走过 ' + yr2.days + ' 天 · 相遇 ' + yr2.caps + ' 只小菇';
+    spec.note = '谢谢这一年有你陪小菇慢慢过';
+    spec.caps = single(yr2.favCap || activeId, wearOpts({ mood: 'happy', prop: 'star' }));
+    return true;
+  }
+  if (kind === 'sign') {
+    var sgd = signById(extra.sg) || signOf();
+    spec.scene = 'sunset';
+    spec.tag = '每日一签';
+    spec.title = '今日一签 · ' + sgd.t;
+    spec.sub = sgd.n;
+    spec.note = sgd.g;
+    spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+    return true;
+  }
+  if (kind === 'milestone') {
+    spec.tag = '纪念日';
+    spec.title = '和 ' + h.active.name + ' 相遇 ' + (extra.n || 1) + ' 天啦';
+    spec.sub = '慢日子还在继续，谢谢你一直都在';
+    spec.note = '已相伴 ' + daysTogether() + ' 天';
+    spec.caps = single(activeId);
+    return true;
+  }
+  if (kind === 'bond') {
+    spec.tag = '亲近度';
+    spec.title = '亲近度升到「' + (extra.bond || bondInfo(state.petCount).name) + '」啦';
+    spec.sub = bondInfo(state.petCount).word;
+    spec.note = '轻轻摸摸它，会更亲近一点';
+    spec.caps = single(activeId);
+    return true;
+  }
+  return false;
+}
+// 海报类小品：合拍 / 纪念 / 现状 / 表情包 / 明信片 / 感谢 / 朋友圈
+function shareCardKindPoster(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single, active = h.active;
+  if (kind === 'compat') {
+    var otherC = capById(extra.with || CAPS[0].id);
+    spec.scene = 'meadow';
+    spec.tag = '今日合拍';
+    spec.title = active.name + ' × ' + otherC.name;
+    spec.sub = '今日合拍度 ' + (extra.pct || '') + '%';
+    spec.note = '两只小菇今天也很合拍';
+    spec.caps = h.pair(activeId, otherC.id);
+    spec.heart = true;
+    return true;
+  }
+  if (kind === 'photo') {
     spec.tag = '合影';
     spec.title = '带 ' + active.name + ' 拍了张合影';
     spec.sub = '今天的风很软，照片里都是好天气';
     spec.note = '去图鉴也可以选个地方拍照';
-  } else if (kind === 'moment') {
+    return true;
+  }
+  if (kind === 'moment') {
     spec.tag = '朋友圈';
     spec.title = '今天的慢日子';
     spec.sub = extra.a ? ('今日一问：' + dailyQuestion() + ' · 答：' + extra.a) : lifeEvent(todayEventIdx()).title;
     spec.note = '已相伴 ' + daysTogether() + ' 天';
-  } else if (kind === 'sticker') {
+    return true;
+  }
+  if (kind === 'sticker') {
     spec.scene = 'meadow';
     spec.tag = '表情包';
     spec.title = active.name + ' 送来一张表情包';
     spec.sub = active.trait + '的小菇，今天也在慢慢过';
     spec.note = '点开也可以做一张属于你的';
-  } else if (kind === 'postcard') {
+    return true;
+  }
+  if (kind === 'postcard') {
     spec.scene = capById(activeId).scene || 'meadow';
     spec.tag = '明信片';
     spec.title = '寄给你一张 ' + active.name + ' 的明信片';
-    spec.sub = slot.act;
+    spec.sub = h.slot.act;
     spec.note = '今天也要慢慢来呀';
-  } else if (kind === 'thanks') {
+    return true;
+  }
+  if (kind === 'thanks') {
     spec.scene = 'meadow';
     spec.tag = '感谢卡';
     spec.title = '谢谢你送的小菇';
     spec.sub = '今天也被温柔到了';
     spec.note = '小菇会好好陪着你';
+    return true;
   }
-  return spec;
+  return false;
 }
 var _shareCardCanvas = null;
 function renderOffscreen(w, h, drawFn) {
@@ -5001,59 +5166,13 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
 
   // 道具
   var prop = opts.prop || '';
-  if (opts.grow >= 2) {
-    // 亲近度成长：熟悉后帽尖冒小芽，知己后开花
-    ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
-    ctx.fillStyle = '#9DC99B';
-    ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
-    if (opts.grow >= 3) {
-      ctx.fillStyle = '#F7D2C8';
-      ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#F5D98B';
-      ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  if (opts.scarf) {
-    // 相伴 7 天的小围巾
-    ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
-    ctx.fillStyle = '#E8837A';
-    fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
-  }
-  if (opts.bow) {
-    // 连续陪伴 3 天的小蝴蝶结
-    ctx.fillStyle = '#F7D98A';
-    ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#E8B75B';
-    ctx.beginPath(); ctx.arc(0, -66, 4.5, 0, Math.PI * 2); ctx.fill();
-  }
-  if (prop === 'sprout') {
-    ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
-    ctx.fillStyle = '#9DC99B';
-    ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
-    if (opts.bloom) {
-      ctx.fillStyle = '#F7D2C8';
-      ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#F5D98B';
-      ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-  } else if (prop === 'scarf') {
-    ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
-    ctx.fillStyle = '#E8837A';
-    fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
-  } else if (prop === 'bow') {
-    ctx.fillStyle = '#F7D98A';
-    ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#E8B75B';
-    ctx.beginPath(); ctx.arc(0, -66, 4.5, 0, Math.PI * 2); ctx.fill();
-  } else if (prop === 'pot') {
+  if (opts.grow >= 2) drawMushroomGrow(opts.grow);
+  if (opts.scarf) drawMushroomScarf();
+  if (opts.bow) drawMushroomBow();
+  if (prop === 'sprout') drawMushroomSprout(opts.bloom);
+  else if (prop === 'scarf') drawMushroomScarf();
+  else if (prop === 'bow') drawMushroomBow();
+  else if (prop === 'pot') {
     fillRR(-44, 24, 26, 18, 5, '#C99078');
     ctx.strokeStyle = '#FFF5E6'; ctx.lineWidth = 2;
     var st = (t * 18) % 14;
@@ -5074,18 +5193,8 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     ctx.beginPath(); ctx.moveTo(26, 22); ctx.lineTo(38, 30); ctx.moveTo(28, 29); ctx.lineTo(38, 35); ctx.stroke();
   } else if (prop === 'blanket') {
     fillRR(-36, 22, 72, 22, 10, '#D8E3F5', '#B9CBE6', 1.2);
-  } else if (prop === 'star') {
-    var sy = -82 + Math.sin(t * 2) * 4;
-    ctx.fillStyle = '#F7D98A';
-    ctx.beginPath();
-    for (var q = 0; q < 10; q++) {
-      var a = -Math.PI / 2 + (Math.PI * q) / 5;
-      var r = q % 2 === 0 ? 9 : 4;
-      var px = 34 + Math.cos(a) * r, py = sy + Math.sin(a) * r;
-      if (q === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.closePath(); ctx.fill();
-  } else if (prop === 'note') {
+  } else if (prop === 'star') drawMushroomStarProp(t);
+  else if (prop === 'note') {
     ctx.save(); ctx.translate(30, 6); ctx.rotate(0.2);
     fillRR(-10, -10, 20, 20, 2, '#FFF8DC', '#E7D8A8', 1);
     ctx.restore();
@@ -5097,6 +5206,70 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     ctx.restore();
   }
   // 待机小动作的形态提示（轻量、不抢占道具）
+  drawMushroomIdleHint(idleK, idleP, idleHop, t);
+  if (opts.happyMark) {
+    ctx.fillStyle = 'rgba(232,131,122,0.75)';
+    var hmx = 36, hmy = -58 - Math.sin(t * 2.6) * 3;
+    ctx.beginPath(); ctx.arc(hmx - 4, hmy, 2.6, 0, Math.PI * 2); ctx.arc(hmx + 4, hmy, 2.6, 0, Math.PI * 2); ctx.fill();
+    text('♪', 46, hmy - 8, 10, '#E8837A', 'center', 'bold');
+  }
+  ctx.restore();
+}
+
+// 蘑菇装饰/道具绘制助手：从 drawMushroom 拆出的小块，画在已 translate 到蘑菇中心、已 scale 的坐标系内
+function drawMushroomGrow(grow) {
+  ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
+  ctx.fillStyle = '#9DC99B';
+  ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
+  if (grow >= 3) {
+    ctx.fillStyle = '#F7D2C8';
+    ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F5D98B';
+    ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function drawMushroomSprout(bloom) {
+  ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -74); ctx.quadraticCurveTo(2, -86, 0, -94); ctx.stroke();
+  ctx.fillStyle = '#9DC99B';
+  ctx.beginPath(); ctx.ellipse(-7, -94, 7, 4, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(8, -96, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
+  if (bloom) {
+    ctx.fillStyle = '#F7D2C8';
+    ctx.beginPath(); ctx.arc(0, -100, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F5D98B';
+    ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function drawMushroomScarf() {
+  ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
+  ctx.fillStyle = '#E8837A';
+  fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
+}
+function drawMushroomBow() {
+  ctx.fillStyle = '#F7D98A';
+  ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#E8B75B';
+  ctx.beginPath(); ctx.arc(0, -66, 4.5, 0, Math.PI * 2); ctx.fill();
+}
+function drawMushroomStarProp(t) {
+  var sy = -82 + Math.sin(t * 2) * 4;
+  ctx.fillStyle = '#F7D98A';
+  ctx.beginPath();
+  for (var q = 0; q < 10; q++) {
+    var a = -Math.PI / 2 + (Math.PI * q) / 5;
+    var r = q % 2 === 0 ? 9 : 4;
+    var px = 34 + Math.cos(a) * r, py = sy + Math.sin(a) * r;
+    if (q === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath(); ctx.fill();
+}
+// 待机小动作的形态提示：从 drawMushroom 拆出，保持轻量、不抢占道具
+function drawMushroomIdleHint(idleK, idleP, idleHop, t) {
   if (idleK === 'hum') {
     var hb = Math.sin(t * 4) * 2;
     ctx.fillStyle = '#E8837A';
@@ -5138,13 +5311,6 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     ctx.strokeStyle = 'rgba(232,131,122,0.55)'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(40, 4, 8, -0.7, 0.5); ctx.stroke();
   }
-  if (opts.happyMark) {
-    ctx.fillStyle = 'rgba(232,131,122,0.75)';
-    var hmx = 36, hmy = -58 - Math.sin(t * 2.6) * 3;
-    ctx.beginPath(); ctx.arc(hmx - 4, hmy, 2.6, 0, Math.PI * 2); ctx.arc(hmx + 4, hmy, 2.6, 0, Math.PI * 2); ctx.fill();
-    text('♪', 46, hmy - 8, 10, '#E8837A', 'center', 'bold');
-  }
-  ctx.restore();
 }
 
 // ---------- 通用组件 ----------
@@ -5267,9 +5433,27 @@ function drawHome(t) {
   var cardY = 84;
   var cardH = Math.min(286, Math.max(220, H - 410));
   drawScene(16, cardY, 343, cardH, slot.scene, t);
-
-  // 状态胶囊
   var moodState = liveMood(si);
+  var idleAct = idleActAt(si, moodState.key, t);
+  // 状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
+  drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct);
+  // 台词条：情绪事件与待机小动作交替出现（先算好 beat，小红点按钮仍在下面画）
+  var barY = cardY + cardH - 56;
+  fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
+  var beat = Math.floor(t / IDLE_PERIOD);
+  var line = slot.act;
+  if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
+  else if (beat % 2 === 1) line = idleAct.text;
+  else if (randBy(daySeed) > 0.6) line = cap.desc;
+  drawTextLines(line, 42, barY + 22, 290, 12, C.ink, 17, 'left');
+  drawHomeBarExtras(barY);
+  // 时光轴
+  drawHomeTimeline(t, si, realIdx, cardY, cardH);
+  // 互动按钮
+  drawHomeQuickActions(cardY, cardH);
+}
+// 场景卡：状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
+function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct) {
   fillRR(28, cardY + 12, 88, 24, 12, 'rgba(255,253,249,0.88)');
   text(slot.name, 72, cardY + 24, 11, C.ink, 'center', 'bold');
   fillRR(122, cardY + 12, 62, 24, 12, 'rgba(255,253,249,0.75)');
@@ -5293,18 +5477,20 @@ function drawHome(t) {
     text(fitText('✦ ' + ny.name, nyX === 28 ? 108 : 188, 9.5), nyX + 6, cardY + 52, 9.5, '#B06D5F', 'left', 'bold');
     addHot(nyX, cardY + 42, tm ? 122 : 205, 22, function () { openNyCountdownPanel(); });
   }
-
+  // 场景卡小菇：摸摸互动 + 来客小菇 + 今日一问入口
   var mx = 187;
   var my = cardY + cardH * 0.56;
   var ms = Math.min(1.1, cardH / 270);
+  drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY);
+}
+// 场景卡里的小菇 + 摸摸互动 + 来客小菇 + 今日一问入口
+function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY) {
   var prop = slot.scene === 'kitchen' ? 'pot' :
              slot.scene === 'coffee' ? 'cup' :
              slot.scene === 'forest' ? 'pinecone' :
              slot.scene === 'night' ? 'blanket' :
              cap.rare ? 'star' : (si % 3 === 0 ? 'note' : '');
   if (!prop && unreadLetters() > 0) prop = 'mail';
-  // 待机行为：每 IDLE_PERIOD 秒换一个小动作，按情绪选行为池
-  var idleAct = idleActAt(si, moodState.key, t);
   var idlePhase = (t / IDLE_PERIOD) % 1;
   drawMushroom(mx, my, ms, cap, t, wearOpts({
     prop: prop, mood: moodState.face, idle: idleAct.k, idlePhase: idlePhase,
@@ -5350,23 +5536,16 @@ function drawHome(t) {
       showToast(PET_LINES[state.petCount % PET_LINES.length] + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
     }
   });
-
-  // 台词条：情绪事件与待机小动作交替出现，平时仍是时段台词 / 小菇自述
-  var barY = cardY + cardH - 56;
-  fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
-  var beat = Math.floor(t / IDLE_PERIOD);
-  var line = slot.act;
-  if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
-  else if (beat % 2 === 1) line = idleAct.text;
-  else if (randBy(daySeed) > 0.6) line = cap.desc;
-  drawTextLines(line, 42, barY + 22, 290, 12, C.ink, 17, 'left');
-  // 每日一签小徽章（点开签文面板）
+}
+// 台词条上的每日一签小徽章
+function drawHomeBarExtras(barY) {
   var sg = signOf();
   fillRR(278, barY + 8, 62, 28, 14, 'rgba(255,253,249,0.95)', '#EADCC8', 1);
   text('♠ ' + sg.t, 309, barY + 22, 9.5, '#B06D5F', 'center', 'bold');
   addHot(278, barY + 8, 64, 30, function () { openSignPanel(); });
-
-  // 时光轴
+}
+// 时光轴：8 个时段圆点 + 约定/小邮局/节气卡 + 回到现在
+function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
   var ty = cardY + cardH + 12;
   fillRR(16, ty, 343, 122, 18, C.paper, C.line, 1);
   text('今日时光轴', 30, ty + 20, 12, C.ink, 'left', 'bold');
@@ -5416,9 +5595,11 @@ function drawHome(t) {
       drawButton(250, ty + 91, 95, 22, '✦ 同题墙', '#EAF1E5', '#597A5C', 10, function () { openWall(); });
     }
   }
+}
 
-  // 互动按钮
-  var by = ty + 134;
+// 首页下方的快捷互动按钮组（屏幕高度不足时逐级隐藏）
+function drawHomeQuickActions(cardY, cardH) {
+  var by = cardY + cardH + 12 + 134;
   if (by + 48 < H - navH) {
     drawButton(16, by, 165, 46, '贴一张便签', C.pink, '#FFFFFF', 13, function () {
       ui.tab = 'notes';
@@ -5431,7 +5612,7 @@ function drawHome(t) {
       ui.petGlow = 2.6;
       save();
       checkDailyTasks();
-      burst(mx, my - 20, '#E8B75B', 14);
+      burst(187, by - 60, '#E8B75B', 14);
       showToast('菇菇蹭了蹭你 · +3 菇币');
     });
     if (by + 62 < H - navH) {
@@ -8436,3 +8617,4 @@ var bootTm = termFor();
 if (bootTm && bootTm.md) addTermStamp(bootTm.md);
 save();
 frame();
+
