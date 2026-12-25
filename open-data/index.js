@@ -126,14 +126,83 @@ function drawBoard(list) {
     text(fitText(todayLine(row.today, layout.day), w - 42, 9.5), x + 22, ry + 46, 9.5, '#8B786B');
   }
 }
-function drawFallback() {
-  drawBoard([{ nickName: '我', score: layout.score || 0, isMe: true, today: layout.today || null }]);
-}
-function start() {
-  if (!wx.getFriendCloudStorage) {
-    drawFallback();
+function drawWall(list) {
+  if (!layout || !canvas.width || !canvas.height) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  var s = canvas.width / layout.W;
+  ctx.setTransform(s, 0, 0, s, 0, 0);
+  ctx.translate(0, layout.TOP);
+  var x = 20, y = layout.wallY || 114, w = 335, h = layout.wallH || 340;
+  fillRR(x, y, w, h, 20, '#FFFDF9', '#EBDFD1', 1);
+  text('今日同题墙', x + 18, y + 26, 14, '#4A3B32', 'left', 'bold');
+  text((layout.day || '').slice(5).replace('-', '/') + ' · 同一天同一个问题', x + w - 18, y + 26, 9.5, '#8B786B', 'right');
+  fillRR(x + 16, y + 44, w - 32, 42, 12, '#FBF4E8', '#EADCC8', 1);
+  var qLines = wrapWall('问：' + (layout.question || ''), w - 60, 10.5);
+  for (var qi = 0; qi < qLines.length && qi < 2; qi++) text(qLines[qi], x + w / 2, y + 65 + qi * 16, 10.5, '#4A3B32', 'center', 'bold');
+  // 只取今天已作答的好友 + 我
+  var rows = [];
+  for (var i = 0; i < list.length; i++) {
+    var td = list[i].today;
+    if (!td || (layout.day && td.d && td.d !== layout.day)) continue;
+    if (!td.a) continue;
+    rows.push(list[i]);
+  }
+  if (!rows.length) {
+    text('今天还没有人写下答案', x + w / 2, y + h * 0.48, 12, '#4A3B32', 'center', 'bold');
+    text('点下方的「我也答一句」，做第一个吧', x + w / 2, y + h * 0.48 + 24, 10.5, '#8B786B', 'center');
     return;
   }
+  // 自己置顶，好友按收集分排序
+  rows.sort(function (a, b) {
+    return (b.isMe ? 1 : 0) - (a.isMe ? 1 : 0) || b.score - a.score;
+  });
+  var top = y + 98;
+  var rowH = 54;
+  var cardH = 44;
+  var maxShow = Math.min(rows.length, Math.floor((y + h - 26 - top) / (rowH + 6)));
+  for (var r = 0; r < maxShow; r++) {
+    var row = rows[r];
+    var ry = top + r * (rowH + 6);
+    fillRR(x + 16, ry, w - 32, cardH, 12, row.isMe ? '#FBEDE6' : '#FDF8F2', row.isMe ? '#EAD3C8' : '#F2E8DC', 1);
+    ctx.fillStyle = avatarColor((row.nickName || '菇').charCodeAt(0) + r);
+    ctx.beginPath(); ctx.arc(x + 36, ry + cardH / 2, 11, 0, Math.PI * 2); ctx.fill();
+    text((row.nickName || '菇').slice(0, 1), x + 36, ry + cardH / 2, 10.5, '#FFFDF9', 'center', 'bold');
+    text(fitText(row.nickName || '小菇友', 96, 10), x + 54, ry + 14, 10, '#8B786B');
+    if (row.isMe) {
+      fillRR(x + w - 50, ry + 7, 26, 14, 7, '#F8E9E1');
+      text('我', x + w - 37, ry + 14, 8.5, '#B06D5F', 'center', 'bold');
+    } else if (row.today && row.today.c && CAP_NAMES[row.today.c]) {
+      text(CAP_NAMES[row.today.c], x + w - 28, ry + 14, 8.5, '#B8A493', 'right');
+    }
+    text(fitText('「' + String(row.today.a || '') + '」', w - 86, 11), x + 54, ry + 31, 11, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
+  }
+  if (rows.length > maxShow) {
+    text('还有 ' + (rows.length - maxShow) + ' 位好友也作答了', x + w / 2, y + h - 14, 9, '#A89686', 'center');
+  }
+}
+function wrapWall(str, maxW, size) {
+  ctx.font = 'normal ' + size + 'px ' + FONT;
+  str = String(str == null ? '' : str);
+  var out = [];
+  var line = '';
+  for (var i = 0; i < str.length; i++) {
+    var t = line + str[i];
+    if (ctx.measureText(t).width > maxW && line) { out.push(line); line = str[i]; }
+    else line = t;
+  }
+  if (line) out.push(line);
+  return out;
+}
+function drawFallback() {
+  if (layout && layout.mode === 'wall') {
+    drawWall(layout.today && layout.today.a ? [{ nickName: '我', score: layout.score || 0, isMe: true, today: layout.today }] : []);
+    return;
+  }
+  drawBoard([{ nickName: '我', score: layout.score || 0, isMe: true, today: layout.today || null }]);
+}
+function fetchFriends() {
+  if (!wx.getFriendCloudStorage) return null;
   wx.getFriendCloudStorage({
     keyList: ['guguScore', 'guguToday'],
     success: function (res) {
@@ -151,12 +220,18 @@ function start() {
         today: layout.today || null
       });
       arr.sort(function (a, b) { return b.score - a.score; });
-      drawBoard(arr);
+      if (layout.mode === 'wall') drawWall(arr);
+      else drawBoard(arr);
     },
     fail: function () {
       drawFallback();
     }
   });
+  return true;
+}
+function start() {
+  drawFallback();
+  fetchFriends();
 }
 wx.onMessage(function (msg) {
   if (!msg || msg.type !== 'render') return;
@@ -164,6 +239,5 @@ wx.onMessage(function (msg) {
   // 主域传入当前画布的设备像素尺寸，保证共享画布与主画布比例一致
   if (msg.pixelW > 0 && canvas.width !== msg.pixelW) canvas.width = msg.pixelW;
   if (msg.pixelH > 0 && canvas.height !== msg.pixelH) canvas.height = msg.pixelH;
-  drawFallback();
   start();
 });
