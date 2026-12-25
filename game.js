@@ -424,7 +424,8 @@ function mateOf(uid, name, capId) {
 function touchMate(uid, name, capId, note) {
   if (!uid) return null;
   var m = mateOf(uid, name, capId);
-  m.acts = (m.acts || 0) + 1;
+  var prevActs = m.acts || 0;
+  m.acts = prevActs + 1;
   if (note) m.notes = String(note).slice(0, 24);
   var keys = [];
   for (var k in state.mates) keys.push(k);
@@ -432,6 +433,8 @@ function touchMate(uid, name, capId, note) {
     keys.sort(function (a, b) { return (state.mates[a].met || '') < (state.mates[b].met || '') ? -1 : 1; });
     while (keys.length > 60) delete state.mates[keys.shift()];
   }
+  // 菇友纪念卡：升级 / 相识纪念日
+  checkMateMoment(uid, prevActs);
   return m;
 }
 function mateName(m) {
@@ -442,6 +445,47 @@ function mateCount() {
   var n = 0;
   for (var k in state.mates) n++;
   return n;
+}
+// ---------- 菇友纪念卡 ----------
+// 与同一位菇友互动满 N 次点亮一枚搭子徽章（按 acts 累计）
+var MATE_BADGES = [
+  { need: 3,  name: '点头之交', line: '每一面都是慢慢熟悉的开始' },
+  { need: 10, name: '熟面孔',   line: '分享一来一回，就成了老朋友' },
+  { need: 30, name: '老搭档',   line: '慢日子里一直有 TA 的一份' },
+  { need: 60, name: '灵魂搭子', line: '两个人把日子过成了同一首慢歌' }
+];
+function mateBadge(acts) {
+  var out = null;
+  for (var i = 0; i < MATE_BADGES.length; i++) if ((acts || 0) >= MATE_BADGES[i].need) out = MATE_BADGES[i];
+  return out;
+}
+function mateBadgeNext(acts) {
+  for (var i = 0; i < MATE_BADGES.length; i++) if ((acts || 0) < MATE_BADGES[i].need) return MATE_BADGES[i];
+  return null;
+}
+// 相识纪念日：met 满整 7/30/100 天时给出纪念卡
+function mateAnnivDays(m) {
+  if (!m || !m.met) return 0;
+  var d = dayDiff(m.met, todayKey());
+  var hit = 0;
+  var anniv = [7, 30, 100];
+  for (var i = 0; i < anniv.length; i++) if (d >= anniv[i]) hit = anniv[i];
+  return hit;
+}
+// 每次 touchMate 之后调用：感知升级 / 相识纪念日时排一张纪念卡
+function checkMateMoment(uid, prevActs) {
+  var m = state.mates && state.mates[uid];
+  if (!m) return;
+  var acts = m.acts || 0;
+  var badge = mateBadge(acts);
+  var prevBadge = mateBadge(prevActs || 0);
+  if (badge && prevBadge !== badge && tipOnce('mateBadge:' + uid + ':' + badge.name)) {
+    pushMoment('和「' + mateName(m) + '」成为「' + badge.name + '」啦', badge.line, m.cap || (state.active || 'blue'), 'mates', {});
+  }
+  var anniv = mateAnnivDays(m);
+  if (anniv && tipOnce('mateAnniv:' + uid + ':' + anniv)) {
+    pushMoment('和「' + mateName(m) + '」相识 ' + anniv + ' 天', '从一张分享卡开始，慢慢走了这么远', m.cap || (state.active || 'blue'), 'mates', {});
+  }
 }
 
 // ---------- 菇窝装修 · 杂货铺 ----------
@@ -5769,7 +5813,10 @@ function drawMilestonePanel(t) {
   drawButton(50, 330, 130, 38, '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
     var one = ui.milestone;
     closeOtherPanels();
-    if (one) doShare(one.shareKind, one.shareExtra);
+    if (one) {
+      if (one.shareKind === 'mates') openMatesPanel();
+      else doShare(one.shareKind, one.shareExtra);
+    }
   });
   drawButton(195, 330, 130, 38, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
 }
@@ -6362,6 +6409,15 @@ function drawMatesPanel(t) {
     drawMushroom(66, ry + 21, 0.26, mc, t, { mood: 'happy' });
     text(fitText(mateName(m), 130, 11), 96, ry + 14, 11, C.ink, 'left', 'bold');
     text('互动 ' + (m.acts || 0) + ' 次 · 相识 ' + String(m.met || '').slice(5).replace('-', '/'), 96, ry + 30, 8.5, C.ink2, 'left');
+    // 搭子徽章：互动满 3/10/30/60 点亮一枚
+    var badge = mateBadge(m.acts || 0);
+    if (badge) {
+      fillRR(96, ry + 36, Math.max(46, ctx.measureText(badge.name).width * 0 + 62), 14, 7, '#FBEDE6', '#EAD3C8', 1);
+      text('✦ ' + badge.name, 127, ry + 43, 8, '#B06D5F', 'center', 'bold');
+    } else {
+      var next = mateBadgeNext(m.acts || 0);
+      if (next) text('再 ' + (next.need - (m.acts || 0)) + ' 次成为「' + next.name + '」', 96, ry + 43, 7.5, '#B0A99A', 'left');
+    }
     if (m.notes) text(fitText('最近：' + m.notes, 150, 8), 196, ry + 14, 8, '#9A8574', 'left');
   }
   ctx.restore();
