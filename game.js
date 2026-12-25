@@ -1348,6 +1348,7 @@ function doGuestAct(key) {
     bumpStat('pets');
     save();
     checkDailyTasks();
+    playSfx('coin');
     burst(187, 250, key === 'photo' ? '#F5D98B' : '#E8B75B', 10);
     var allDone = guestActCount(g) >= GUEST_ACTS.length;
     showToast(GUEST_ACTS[i].line + ' · +2 菇币' + (allDone ? ' · 寄张回程卡给主人吧' : ''));
@@ -2717,6 +2718,8 @@ function checkDailyTasks() {
   state.coins += 12;
   save();
   burst(187, 420, '#F5D98B', 16);
+  playSfx('coin');
+  buzz('light');
   showToast('今日约定都完成啦 · +12 菇币');
   if (tipOnce('tasks:' + td)) {
     pushMoment('今天的三件小事都做完啦', '陪陪小菇、答一句、写张纸条，慢日子又满了一点', state.active || 'blue', 'daily', {});
@@ -3177,7 +3180,9 @@ var state = {
   mates: {},
   decoOwned: [],
   deco: [],
-  nyWish: null
+  nyWish: null,
+  sfxOn: true,
+  buzzOn: true
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -3237,6 +3242,8 @@ if (typeof state.missedDay !== 'string') state.missedDay = '';
 if (typeof state.missedGap !== 'number' || state.missedGap < 0) state.missedGap = 0;
 if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
+if (typeof state.sfxOn !== 'boolean') state.sfxOn = true;
+if (typeof state.buzzOn !== 'boolean') state.buzzOn = true;
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -4552,6 +4559,7 @@ function pokeRankRow(i) {
   if (first) state.coins += 3;
   bumpStat('pokes');
   save();
+  playSfx('coin');
   showToast(first ? '轻轻戳了戳 TA 的小菇 · +3 菇币' : '轻轻戳了戳 TA 的小菇');
   requestRank(true);
 }
@@ -4743,6 +4751,63 @@ function burst(x, y, color, n) {
       color: color || C.pink, type: i % 3 === 0 ? 'heart' : 'dot'
     });
   }
+}
+
+// ---------- 音效与轻震动（纯合成，无音频资源；不可用时静默降级） ----------
+var sfxCtx = null;
+var sfxTried = false;
+function sfxInit() {
+  if (sfxTried) return;
+  sfxTried = true;
+  try {
+    if (WX.createWebAudioContext) sfxCtx = WX.createWebAudioContext();
+    else if (typeof globalThis !== 'undefined' && globalThis.AudioContext) sfxCtx = new globalThis.AudioContext();
+    else if (typeof globalThis !== 'undefined' && globalThis.webkitAudioContext) sfxCtx = new globalThis.webkitAudioContext();
+  } catch (e) { sfxCtx = null; }
+}
+// 每种音一个极短包络：{ 频率, 波形, 时长, 音量, 次音(可选升调) }
+var SFX_TABLE = {
+  tap:       { f: 620, wave: 'sine',     dur: 0.09, vol: 0.05, to: 760 },
+  coin:      { f: 720, wave: 'triangle', dur: 0.12, vol: 0.06, to: 960 },
+  draw:      { f: 340, wave: 'triangle', dur: 0.14, vol: 0.05, to: 260 },
+  reveal:    { f: 520, wave: 'sine',     dur: 0.22, vol: 0.07, to: 880 },
+  letter:    { f: 480, wave: 'sine',     dur: 0.16, vol: 0.05, to: 640 },
+  milestone: { f: 560, wave: 'sine',     dur: 0.20, vol: 0.07, to: 840 },
+  close:     { f: 420, wave: 'sine',     dur: 0.07, vol: 0.04, to: 360 },
+  error:     { f: 260, wave: 'triangle', dur: 0.11, vol: 0.05, to: 220 }
+};
+function playSfx(name) {
+  if (!state || !state.sfxOn) return;
+  sfxInit();
+  if (!sfxCtx) return;
+  var s = SFX_TABLE[name];
+  if (!s) return;
+  try {
+    var t0 = (sfxCtx.currentTime || 0);
+    var osc = sfxCtx.createOscillator();
+    var gain = sfxCtx.createGain();
+    osc.type = s.wave || 'sine';
+    // 极短滑音：起音 → 目标音，柔和又 recognisable
+    osc.frequency.setValueAtTime(s.f, t0);
+    if (osc.frequency.linearRampToValueAtTime) osc.frequency.linearRampToValueAtTime(s.to || s.f, t0 + s.dur);
+    // 短包络：3ms 淡入避免爆音，末尾归零
+    gain.gain.setValueAtTime(0.0001, t0);
+    if (gain.gain.linearRampToValueAtTime) {
+      gain.gain.linearRampToValueAtTime(s.vol, t0 + 0.004);
+      gain.gain.linearRampToValueAtTime(0.0001, t0 + s.dur);
+    }
+    osc.connect(gain);
+    if (sfxCtx.destination) gain.connect(sfxCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + s.dur + 0.02);
+  } catch (e) {}
+}
+function buzz(level) {
+  if (!state || !state.buzzOn) return;
+  try {
+    if (!WX.vibrateShort) return;
+    WX.vibrateShort({ type: (level === 'heavy' || level === 'medium') ? level : 'light' });
+  } catch (e) {}
 }
 
 // ---------- 场景绘制 ----------
@@ -5524,6 +5589,8 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     ui.petGlow = 2.6;
     save();
     checkDailyTasks();
+    playSfx('tap');
+    buzz('light');
     burst(mx, my - 20, cap.hat, state.petCount % 8 === 0 ? 16 : 10);
     var after = bondInfo(state.petCount);
     if (after.name !== before) {
@@ -5612,6 +5679,8 @@ function drawHomeQuickActions(cardY, cardH) {
       ui.petGlow = 2.6;
       save();
       checkDailyTasks();
+      playSfx('tap');
+      buzz('light');
       burst(187, by - 60, '#E8B75B', 14);
       showToast('菇菇蹭了蹭你 · +3 菇币');
     });
@@ -5661,7 +5730,7 @@ function pickCap() {
   return CAPS[CAPS.length - 1];
 }
 function doDraw(free) {
-  if (!free && state.coins < 30) { showToast('菇币不够啦，陪菇菇玩一会儿就能攒到'); return; }
+  if (!free && state.coins < 30) { showToast('菇币不够啦，陪菇菇玩一会儿就能攒到'); playSfx('error'); return; }
   if (!free) state.coins -= 30;
   else state.freeDraw = false;
   var cap = pickCap();
@@ -5704,6 +5773,8 @@ function doDraw(free) {
   ui.revealCap = cap;
   ui.boxPhase = 'shake';
   ui.boxTimer = 0.85;
+  playSfx('draw');
+  buzz('medium');
 }
 
 function drawBlind(t) {
@@ -5898,6 +5969,7 @@ function postNote(msg) {
   ui.pendingReply = 2.0;
   ui.pendingReplyId = noteId;
   ui.inputOpen = false;
+  playSfx('letter');
   showToast('便签贴好啦，它等会儿会看到');
 }
 
@@ -6405,6 +6477,7 @@ function drawShareSheet(t) {
     { label: '菇窝装修', icon: '装', fn: function () { openShopPanel(); } },
     { label: '跨年倒计时', icon: '年', fn: function () { openNyCountdownPanel(); } },
     { label: '新年愿望瓶', icon: '瓶', fn: function () { openNyWishPanel(); } },
+    { label: '音效与震动', icon: '音', fn: function () { openSettingsPanel(); } },
     { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
   ];
   var gridTop = y0 + 60;
@@ -6445,6 +6518,45 @@ function drawShareSheet(t) {
     drawButton(44, fy, 138, 28, '我的分享码', '#EAF1E5', '#597A5C', 11, function () { ui.shareScroll = 0; openQrCard(); });
   }
   drawButton(194, fy, 137, 28, '关闭', '#EFE4D6', C.ink, 11, function () { ui.shareScroll = 0; closeOtherPanels(); });
+}
+// ---------- 音效与震动设置面板 ----------
+function openSettingsPanel() {
+  closeOtherPanels();
+  ui.panel = 'settings';
+  playSfx('tap');
+  buzz('light');
+}
+function drawSettingsRow(y, label, on, sub, fn) {
+  fillRR(40, y, 287, 52, 14, '#FFF9E7', '#EFE3C6', 1);
+  text(label, 60, y + 24, 12, C.ink, 'left', 'bold');
+  text(sub, 60, y + 42, 9, C.ink2, 'left');
+  // 软开关（iOS 风格小圆角滑块）
+  var kx = on ? 288 : 268;
+  fillRR(262, y + 18, 52, 16, 8, on ? '#E8C6B7' : '#E4D9CC');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath(); ctx.arc(kx + 10, y + 26, 6, 0, Math.PI * 2); ctx.fill();
+  addHot(40, y, 287, 52, fn);
+}
+function drawSettingsPanel(t) {
+  var cardH = 300;
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 160);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('音效与震动', '都是轻轻的，不打扰慢日子', cardY + 28);
+  drawSettingsRow(cardY + 64, '音效', !!state.sfxOn, 'WebAudio 合成的短音 · 无音频文件', function () {
+    state.sfxOn = !state.sfxOn;
+    save();
+    if (state.sfxOn) { playSfx('tap'); buzz('light'); }
+  });
+  drawSettingsRow(cardY + 124, '轻震动', !!state.buzzOn, '关键反馈时轻轻震一下', function () {
+    state.buzzOn = !state.buzzOn;
+    save();
+    if (state.buzzOn) { playSfx('tap'); buzz('light'); }
+  });
+  text('音效由极简振荡器现场合成，音量小、时值短；', 187, cardY + 206, 9.5, C.ink2, 'center');
+  text('关闭后互不影响的两个小开关。', 187, cardY + 224, 9.5, C.ink2, 'center');
+  drawButton(44, cardY + 244, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
 }
 // ---------- 今日日记面板 ----------
 function drawDiaryPanel(t) {
@@ -8301,6 +8413,7 @@ function drawPanels(t) {
   else if (ui.panel === 'qrcard') drawQrCardPanel(t);
   else if (ui.panel === 'diary') drawDiaryPanel(t);
   else if (ui.panel === 'missed') drawMissedPanel(t);
+  else if (ui.panel === 'settings') drawSettingsPanel(t);
   else closeOtherPanels();
 }
 
@@ -8355,6 +8468,8 @@ function frame() {
     ui.boxTimer -= dt;
     if (ui.boxTimer <= 0) {
       ui.boxPhase = 'reveal';
+      playSfx('reveal');
+      buzz('heavy');
       if (ui.revealCap) {
         burst(187, 210, ui.revealCap.hat, 16);
         burst(187, 210, ui.revealCap.rare ? '#F5D98B' : '#F2C96B', 10);
@@ -8388,6 +8503,8 @@ function frame() {
   if (!ui.panel && !ui.poster && !ui.milestone && milestoneQueue.length && ui.boxPhase !== 'shake') {
     ui.milestone = milestoneQueue.shift();
     ui.panel = 'milestone';
+    playSfx('milestone');
+    buzz('medium');
   }
 
   ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);

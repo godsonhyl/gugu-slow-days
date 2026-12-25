@@ -141,7 +141,8 @@
     'showShareMenu', 'createRewardedVideoAd', 'getLaunchOptionsSync', 'onShow',
     'getOpenDataContext', 'setUserCloudStorage',
     'saveImageToPhotosAlbum', 'showShareImageMenu', 'scanCode',
-    'chooseMedia', 'chooseImage', 'getFileSystemManager'
+    'chooseMedia', 'chooseImage', 'getFileSystemManager',
+    'vibrateShort', 'createWebAudioContext'
   ];
   bridge.makeWX = function (native) {
     var o = {};
