@@ -171,7 +171,10 @@ var WARDROBE = [
   { id: 'bow-yellow',    name: '黄蝴蝶结', slot: 'bow',   line: '系一个亮亮的小结',  avail: function () { return true; } },
   { id: 'bow-pink',      name: '粉蝴蝶结', slot: 'bow',   line: '可爱的粉色小心思',  avail: function () { return true; } },
   { id: 'extra-glasses', name: '圆框眼镜', slot: 'extra', line: '看日子看得更清楚',  avail: function () { return daysTogether() >= 3; } },
-  { id: 'extra-flower',  name: '帽尖小花', slot: 'extra', line: '别一朵小小的花',    avail: function () { return true; } }
+  { id: 'extra-flower',  name: '帽尖小花', slot: 'extra', line: '别一朵小小的花',    avail: function () { return true; } },
+  // 实体菇菇卡限定（仅凭 GUGUC 卡密解锁，不占进度称号 / 不进好友榜）
+  { id: 'extra-goldGlasses', name: '金丝眼镜', slot: 'extra', line: '金灿灿的，慢慢看世界', avail: function () { return cardOwned('extra-goldGlasses'); } },
+  { id: 'scarf-velvet',      name: '绒绒围巾', slot: 'scarf', line: '软得像一团小云',      avail: function () { return cardOwned('scarf-velvet'); } }
 ];
 function wardrobeById(id) { for (var i = 0; i < WARDROBE.length; i++) if (WARDROBE[i].id === id) return WARDROBE[i]; return null; }
 // 把 outfit 里的配饰字段归一化成 drawMushroom 可用的 opts（prop/scarf/bow 颜色 + extras 列表）
@@ -197,12 +200,24 @@ function outfitColorOf(wid) {
   if (!w) return '';
   var map = {
     'scarf-red': '#E8837A', 'scarf-blue': '#7DB5E6', 'scarf-pink': '#F0A6BE',
+    'scarf-velvet': '#9B4A4A',
     'bow-yellow': '#F7D98A', 'bow-pink': '#F0A6BE'
   };
   return map[w.id] || '';
 }
 
-// 待机小动作：不用玩家操作，小菇也会按时段自己找点事做（每 4.6 秒换一个，当天确定性）
+// 实体菇菇卡奖励表：GUGUC-XXXXXXXX-A-YY 卡密类型 → 奖励
+var CARD_REWARDS = {
+  A: { name: '金丝眼镜', grant: 'extra-goldGlasses' },
+  B: { name: '绒绒围巾', grant: 'scarf-velvet' },
+  C: { name: '66 菇币',   coins: 66 },
+  D: { name: '小惊喜',    coins: 23, luck: 1 }
+};
+function cardOwned(itemId) {
+  return Array.isArray(state.cardOwned) && state.cardOwned.indexOf(itemId) >= 0;
+}
+
+// ---------- 待机小动作：不用玩家操作，小菇也会按时段自己找点事做（每 4.6 秒换一个，当天确定性） ----------
 var IDLE_PERIOD = 4.6;
 var IDLE_ACTS = [
   { k: 'look',    text: '它左看看右看看，像在找什么',   slots: [0, 2, 3, 4, 5] },
@@ -3521,7 +3536,9 @@ var state = {
   remindOn: true,
   subAskDay: '',
   outfit: { prop: '', scarf: '', bow: '', extras: [] },
-  nestSent: null
+  nestSent: null,
+  cards: [],
+  cardOwned: []
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -3598,6 +3615,10 @@ if (!Array.isArray(state.outfit.extras)) state.outfit.extras = [];
 else state.outfit.extras = state.outfit.extras.filter(function (id) { return typeof id === 'string' && id && wardrobeById(id); });
 if (!state.nestSent || typeof state.nestSent !== 'object' || !state.nestSent.xid) state.nestSent = null;
 else { if (typeof state.nestSent.xid !== 'string') state.nestSent = null; }
+if (!Array.isArray(state.cards)) state.cards = [];
+else state.cards = state.cards.filter(function (s) { return typeof s === 'string' && s; }).slice(-200);
+if (!Array.isArray(state.cardOwned)) state.cardOwned = [];
+else state.cardOwned = state.cardOwned.filter(function (id) { return typeof id === 'string' && id; });
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -4087,6 +4108,8 @@ function qrShareQuery(kind, extra, fullQuery) {
 function parseShareCode(text) {
   if (!text) return null;
   var str = String(text);
+  // 实体菇菇卡：GUGUC- 开头走兑换分流，不经 handleLaunchQuery
+  if (str.indexOf('GUGUC-') >= 0) return { scene: '__card', code: str };
   var idx = str.indexOf('GUGU1:');
   if (idx >= 0) str = str.slice(idx + 6);
   else {
@@ -4111,14 +4134,104 @@ function scanShareCode() {
     WX.scanCode({
       onlyFromCamera: false,
       success: function (res) {
-        var q = parseShareCode(res && (res.result || res.path || res.rawData));
+        var raw = res && (res.result || res.path || res.rawData);
+        var q = parseShareCode(raw);
         if (!q) { showToast('这张码不是小菇的分享码哦'); return; }
+        if (q.scene === '__card') { redeemCard(raw); return; }
         handledQueryKey = '';
         handleLaunchQuery(q);
       },
       fail: function () {}
     });
   } catch (e) { showToast('扫码没有成功，再试一次吧'); }
+}
+
+// ---------- 实体菇菇卡：GUGUC-XXXXXXXX-T-YY 卡密兑换 ----------
+// 卡密格式：GUGUC-<8位大写字母数字>-<1位类型A-D>-<2位校验>
+// 校验码 = ('0' + hashStr(<8位核心><类型>) % 97).slice(-2)
+// redeemCard 归一化输入（大写、忽略多余连字符）后校验、去重、发奖。
+function cardNormalize(s) {
+  if (!s) return '';
+  var t = String(s).toUpperCase().replace(/\s+/g, '');
+  // 只保留 GUGUC 与字母数字段
+  var i = t.indexOf('GUGUC-');
+  if (i < 0) i = t.indexOf('GUGUC');
+  if (i < 0) return '';
+  t = t.slice(i);
+  // 去掉所有连字符后按段拆：GUGUC + 8 位 + 类型 + 2 位
+  var clean = t.replace(/-/g, '');
+  if (clean.indexOf('GUGUC') !== 0) return '';
+  var body = clean.slice(5); // 去掉 GUGUC
+  if (body.length < 11) return '';
+  var core = body.slice(0, 8);
+  var type = body.slice(8, 9);
+  var check = body.slice(9, 11);
+  return 'GUGUC-' + core + '-' + type + '-' + check;
+}
+function cardCheck(s) {
+  var norm = cardNormalize(s);
+  if (!norm) return { ok: false };
+  var parts = norm.split('-'); // [GUGUC, core, type, check]
+  var core = parts[1], type = parts[2], check = parts[3];
+  if (!/^[0-9A-Z]{8}$/.test(core)) return { ok: false };
+  if (type !== 'A' && type !== 'B' && type !== 'C' && type !== 'D') return { ok: false };
+  var expect = ('0' + (hashStr(core + type) % 97)).slice(-2);
+  if (check !== expect) return { ok: false, norm: norm };
+  return { ok: true, norm: norm, type: type };
+}
+function redeemCard(code) {
+  var c = cardCheck(code);
+  if (!c || !c.ok) { showToast('这不是有效的小菇卡密哦'); playSfx('error'); return false; }
+  if (!Array.isArray(state.cards)) state.cards = [];
+  if (state.cards.indexOf(c.norm) >= 0) { showToast('这张卡用过啦'); return false; }
+  var r = CARD_REWARDS[c.type];
+  if (!r) { showToast('这张卡好像不太对'); return false; }
+  if (r.grant) {
+    if (!Array.isArray(state.cardOwned)) state.cardOwned = [];
+    if (state.cardOwned.indexOf(r.grant) < 0) state.cardOwned.push(r.grant);
+    showToast('兑换成功：' + r.name + '（衣帽间可戴上）');
+  } else if (r.coins) {
+    state.coins += r.coins;
+    showToast('兑换成功：' + r.name + ' · +' + r.coins + ' 菇币');
+  }
+  if (r.luck) {
+    state.luck = Math.min(9, (state.luck || 0) + (r.luck || 0));
+  }
+  state.cards.push(c.norm);
+  if (state.cards.length > 200) state.cards = state.cards.slice(-200);
+  save();
+  burst(187, H - navH - 140, '#F5D98B', 14);
+  playSfx('coin');
+  buzz('light');
+  return true;
+}
+function openRedeemPanel() { closeOtherPanels(); ui.panel = 'redeem'; }
+function drawRedeemPanel(t) {
+  var cardH = Math.min(420, Math.max(320, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('实体菇菇卡', '买到的实体卡上有一串 GUGUC 卡密', cardY + 26);
+  text('刮开涂层、扫码或手输卡密，就能兑一份限定小礼。', 187, cardY + 64, 10.5, C.ink2, 'center');
+  text('一张卡一机一兑，重复兑换会被拒绝。', 187, cardY + 82, 9.5, '#B0A99A', 'center');
+  // 说明卡：格式 GUGUC-XXXXXXXX-T-YY
+  fillRR(44, cardY + 104, 287, 44, 10, '#FBF4E8', '#EFE3C6', 1);
+  text('卡密示例', 187, cardY + 120, 10, C.ink2, 'center');
+  text('GUGUC-AB3K9X7Z-A-YY', 187, cardY + 138, 12, C.ink, 'center', 'bold');
+  var by = cardY + 168;
+  if (WX.scanCode) {
+    drawButton(44, by, 138, 38, '扫卡上的码', C.pink, '#FFFFFF', 11.5, function () { scanShareCode(); });
+    drawButton(194, by, 137, 38, '手输卡密', '#EAF1E5', '#597A5C', 11.5, function () {
+      askText('输入卡密', 'GUGUC-XXXXXXXX-T-YY', function (t2) { redeemCard(t2); }, '');
+    });
+  } else {
+    drawButton(64, by, 247, 38, '手输卡密', '#EAF1E5', '#597A5C', 11.5, function () {
+      askText('输入卡密', 'GUGUC-XXXXXXXX-T-YY', function (t2) { redeemCard(t2); }, '');
+    });
+  }
+  drawButton(44, by + 56, 138, 30, '发一张分享卡', '#F8E9E1', '#B06D5F', 10.5, function () { doShare('daily'); });
+  drawButton(194, by + 56, 137, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
 }
 
 // 每个分享场景对应一张自动生成的 5:4 分享卡（含小菇、场景、文案与二维码）
@@ -4858,6 +4971,13 @@ var SUB_TEMPLATES = ['tmpl-capsule-due-placeholder', 'tmpl-morning-reply-placeho
 var rewardedAd = null;
 var adPlaying = false;
 var adPendingReward = null;
+
+// ---------- AI 慢回信（可选后端） ----------
+// 留空 = 纯本地（默认）：回信全部走 replyFor 确定性台词，行为与历史版本完全一致。
+// 上线前可填微信云函数 url（如 https://<env>.tcb.qcloud.la/ask），见 docs/ai-backend.md。
+// 任何网络/校验失败都回落 replyFor，不阻塞回信。
+var AI_API_BASE = '';
+var AI_API_TIMEOUT = 6000;
 function initRewardedAd() {
   try {
     if (!WX.createRewardedVideoAd) return;
@@ -4895,6 +5015,29 @@ function watchAdFor(rewardFn) {
   if (p && p.then) p.then(null, retry); else retry();
 }
 initRewardedAd();
+
+// ---------- AI 慢回信：askAI(kind, text, cb) ----------
+// AI_API_BASE 为空 或 WX.request 不可用 → 同步 cb(null)（走本地确定性回信）。
+// 否则 POST 一次，成功回 data.reply，失败/超时 cb(null)。done 标志防 success/fail 双回调。
+function askAI(kind, text, cb) {
+  if (!AI_API_BASE || !WX.request) { cb(null); return; }
+  var done = false;
+  var finish = function (reply) {
+    if (done) return;
+    done = true;
+    cb(reply || null);
+  };
+  try {
+    WX.request({
+      url: AI_API_BASE,
+      method: 'POST',
+      data: { v: 1, kind: kind, text: text, uid: myUid() },
+      timeout: AI_API_TIMEOUT,
+      success: function (res) { finish(res && res.data && res.data.reply); },
+      fail: function () { finish(null); }
+    });
+  } catch (e) { finish(null); }
+}
 
 // ---------- 微信能力：回来提醒（订阅消息管线，模板 ID 待上线替换） ----------
 // 一天最多问一次（subAskDay 守卫，跨触发点共享）；API 缺失 / 壳模式 / 关闭时静默
@@ -5054,10 +5197,13 @@ function dailyRefresh() {
         if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0 || tk.indexOf('missed:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
-    // 补上昨天及更早未及回复的便签
+    // 补上昨天及更早未及回复的便签（AI 请求仍挂着的 note.aiPend 也在此兜底落本地回信）
     for (var qn = 0; qn < state.notes.length; qn++) {
       var oldNote = state.notes[qn];
-      if (oldNote && !oldNote.reply && oldNote.day && oldNote.day !== td) oldNote.reply = replyFor(oldNote.text);
+      if (oldNote && !oldNote.reply && oldNote.day && oldNote.day !== td) {
+        oldNote.aiPend = false;
+        oldNote.reply = replyFor(oldNote.text);
+      }
     }
     checkMilestones();
     var tm = termFor(td);
@@ -5808,6 +5954,7 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
       var ew = wardrobeById(opts.extras[ei]);
       if (!ew) continue;
       if (ew.id === 'extra-glasses') drawMushroomExtraGlasses();
+      else if (ew.id === 'extra-goldGlasses') drawMushroomExtraGlasses('#D4A24A', '#8A6A2A');
       else if (ew.id === 'extra-flower') drawMushroomExtraFlower(t);
     }
   }
@@ -5826,12 +5973,12 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
 }
 
 // 衣帽间 extras 的小绘制助手（画在已 translate 到蘑菇中心、已 scale 的坐标系内）
-function drawMushroomExtraGlasses() {
-  ctx.strokeStyle = '#5A4A3E'; ctx.lineWidth = 1.6;
+function drawMushroomExtraGlasses(frameColor, lensColor) {
+  ctx.strokeStyle = frameColor || '#5A4A3E'; ctx.lineWidth = 1.6;
   ctx.beginPath(); ctx.arc(-9, 9, 7, 0, Math.PI * 2); ctx.stroke();
   ctx.beginPath(); ctx.arc(9, 9, 7, 0, Math.PI * 2); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-2, 9); ctx.lineTo(2, 9); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillStyle = lensColor || 'rgba(255,255,255,0.35)';
   ctx.beginPath(); ctx.arc(-9, 9, 6, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(9, 9, 6, 0, Math.PI * 2); ctx.fill();
 }
@@ -8580,7 +8727,8 @@ function drawQrCardPanel(t) {
     drawButton(194, cardY + cardH - 96, 137, 34, '✦ 发一张分享卡', C.pink, '#FFFFFF', 11, function () { doShare('daily'); });
   }
   drawButton(44, cardY + cardH - 54, 138, 30, '发一张分享卡', '#F8E9E1', '#B06D5F', 10.5, function () { doShare('daily'); });
-  drawButton(194, cardY + cardH - 54, 137, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawButton(194, cardY + cardH - 54, 137, 30, '我有菇菇卡', '#EAF1E5', '#597A5C', 10.5, function () { openRedeemPanel(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
 }
 
 function drawPosterPanel(t) {
@@ -9430,6 +9578,7 @@ function drawPanels(t) {
   else if (ui.panel === 'missed') drawMissedPanel(t);
   else if (ui.panel === 'settings') drawSettingsPanel(t);
   else if (ui.panel === 'wardrobe') drawWardrobePanel(t);
+  else if (ui.panel === 'redeem') drawRedeemPanel(t);
   else closeOtherPanels();
 }
 
@@ -9503,12 +9652,40 @@ function frame() {
     if (ui.pendingReply <= 0) {
       var repliedNote = null;
       var todayStr = todayKey();
+      var aiOn = !!AI_API_BASE && !!WX.request;
+      // 收集本帧要回信的便签（倒序，与原逻辑一致：旧信和待回的信一起补）
+      var pendingNotes = [];
       for (var ni = state.notes.length - 1; ni >= 0; ni--) {
         var note = state.notes[ni];
         if (!note || note.reply) continue;
         if (note.day && note.day !== todayStr && (!ui.pendingReplyId || note.id !== ui.pendingReplyId)) continue;
-        note.reply = replyFor(note.text);
-        repliedNote = note;
+        pendingNotes.push(note);
+      }
+      // AI 关闭：与历史版本逐字节等价 —— 同步赋本地回信、repliedNote 取第一条、原时序。
+      if (!aiOn) {
+        for (var pj = 0; pj < pendingNotes.length; pj++) {
+          pendingNotes[pj].reply = replyFor(pendingNotes[pj].text);
+        }
+        if (pendingNotes.length) repliedNote = pendingNotes[0];
+      } else {
+        // AI 开启：每条独立异步请求，不立刻赋本地回信；aiPend 标记由 dailyRefresh 兜底。
+        // 第一条同步标记 repliedNote（保持与原 pushMoment/burst 的时序语义一致），
+        // AI 到达后在其回调里补 note.reply + save + pushMoment。
+        for (var pa = 0; pa < pendingNotes.length; pa++) {
+          (function (anote) {
+            anote.aiPend = true;
+            if (!repliedNote) repliedNote = anote;
+            askAI('note', anote.text, function (ai) {
+              anote.aiPend = false;
+              anote.reply = ai || replyFor(anote.text);
+              save();
+              burst(187, H - navH - 140, '#E8B75B', 8);
+              if (tipOnce('noteShare') && (!anote.day || anote.day === todayStr)) {
+                pushMoment('收到小菇的回信啦', '「' + anote.reply + '」', state.active || 'blue', 'note', {});
+              }
+            });
+          })(pendingNotes[pa]);
+        }
       }
       if (repliedNote) {
         save();
