@@ -127,6 +127,68 @@ var PET_LINES = [
   '它把今天的好心情分给你了'
 ];
 
+// ---------- 拎起 / 抱抱 / 衣帽间（round 12）----------
+// 拎起时的台词池（按当天 beat 确定性取）
+var LIFT_LINES = [
+  '哎呀，被拎起来啦～',
+  '飞高高！看得到好远哦',
+  '呜哇，轻一点啦',
+  '抓到我啦，放我下来嘛',
+  '帽尖晃晃的，慢点慢点',
+  '就这样抱着看一会儿也好'
+];
+// 抱抱时的台词池
+var HUG_LINES = [
+  '再抱紧一点点～',
+  '贴贴，暖呼呼',
+  '就这样靠着真好',
+  '抱抱，今天也辛苦啦',
+  '听见你心跳了，好慢好安心',
+  '一小团软软的，给你靠着'
+];
+// 衣帽间：tap-to-equip 配饰，尽量复用 drawMushroom 现有分支
+var WARDROBE = [
+  { id: 'prop-sprout',   name: '小嫩芽',   slot: 'prop',  line: '帽尖冒出一点新绿',  avail: function () { return true; } },
+  { id: 'prop-umbrella', name: '小花伞',   slot: 'prop',  line: '下雨天也好心情',    avail: function () { return true; } },
+  { id: 'prop-star',     name: '小星星',   slot: 'prop',  line: '把星星装进口袋',    avail: function () { return daysTogether() >= 7; } },
+  { id: 'prop-note',     name: '小便签',   slot: 'prop',  line: '把话折好收起来',    avail: function () { return true; } },
+  { id: 'scarf-red',     name: '红围巾',   slot: 'scarf', line: '暖烘烘的红',        avail: function () { return true; } },
+  { id: 'scarf-blue',    name: '蓝围巾',   slot: 'scarf', line: '像把一小块天围上',  avail: function () { return true; } },
+  { id: 'scarf-pink',    name: '粉围巾',   slot: 'scarf', line: '软软的粉色',        avail: function () { return state.petCount >= 8; } },
+  { id: 'bow-yellow',    name: '黄蝴蝶结', slot: 'bow',   line: '系一个亮亮的小结',  avail: function () { return true; } },
+  { id: 'bow-pink',      name: '粉蝴蝶结', slot: 'bow',   line: '可爱的粉色小心思',  avail: function () { return true; } },
+  { id: 'extra-glasses', name: '圆框眼镜', slot: 'extra', line: '看日子看得更清楚',  avail: function () { return daysTogether() >= 3; } },
+  { id: 'extra-flower',  name: '帽尖小花', slot: 'extra', line: '别一朵小小的花',    avail: function () { return true; } }
+];
+function wardrobeById(id) { for (var i = 0; i < WARDROBE.length; i++) if (WARDROBE[i].id === id) return WARDROBE[i]; return null; }
+// 把 outfit 里的配饰字段归一化成 drawMushroom 可用的 opts（prop/scarf/bow 颜色 + extras 列表）
+function outfitToOpts(base) {
+  var o = state.outfit || {};
+  var out = base || {};
+  if (o.prop) out.prop = outfitPropOf(o.prop);
+  if (o.scarf) { out.scarf = true; out.scarfColor = outfitColorOf(o.scarf); }
+  if (o.bow) { out.bow = true; out.bowColor = outfitColorOf(o.bow); }
+  if (o.extras && o.extras.length) out.extras = o.extras.slice(0);
+  return out;
+}
+// outfit.prop 存的是 WARDROBE id（如 'prop-sprout'），转成 drawMushroom 用的 prop key
+function outfitPropOf(wid) {
+  var w = wardrobeById(wid);
+  if (!w || w.slot !== 'prop') return '';
+  var map = { 'prop-sprout': 'sprout', 'prop-umbrella': 'umbrella', 'prop-star': 'star', 'prop-note': 'note' };
+  return map[w.id] || '';
+}
+// scarf/bow 颜色：WARDROBE id 转色值
+function outfitColorOf(wid) {
+  var w = wardrobeById(wid);
+  if (!w) return '';
+  var map = {
+    'scarf-red': '#E8837A', 'scarf-blue': '#7DB5E6', 'scarf-pink': '#F0A6BE',
+    'bow-yellow': '#F7D98A', 'bow-pink': '#F0A6BE'
+  };
+  return map[w.id] || '';
+}
+
 // 待机小动作：不用玩家操作，小菇也会按时段自己找点事做（每 4.6 秒换一个，当天确定性）
 var IDLE_PERIOD = 4.6;
 var IDLE_ACTS = [
@@ -3198,7 +3260,8 @@ var state = {
   deco: [],
   nyWish: null,
   sfxOn: true,
-  buzzOn: true
+  buzzOn: true,
+  outfit: { prop: '', scarf: '', bow: '', extras: [] }
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -3260,6 +3323,12 @@ if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
 if (typeof state.sfxOn !== 'boolean') state.sfxOn = true;
 if (typeof state.buzzOn !== 'boolean') state.buzzOn = true;
+if (!state.outfit || typeof state.outfit !== 'object') state.outfit = { prop: '', scarf: '', bow: '', extras: [] };
+if (typeof state.outfit.prop !== 'string') state.outfit.prop = '';
+if (typeof state.outfit.scarf !== 'string') state.outfit.scarf = '';
+if (typeof state.outfit.bow !== 'string') state.outfit.bow = '';
+if (!Array.isArray(state.outfit.extras)) state.outfit.extras = [];
+else state.outfit.extras = state.outfit.extras.filter(function (id) { return typeof id === 'string' && id && wardrobeById(id); });
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -4749,7 +4818,13 @@ var ui = {
   diaryScroll: 0,
   missedScroll: 0,
   petGlow: 0,
-  nyWishMsg: ''
+  nyWishMsg: '',
+  wardrobeScroll: 0,
+  lifted: false,      // 拎起中：蘑菇跟手
+  liftX: 0, liftY: 0, // 拎起时蘑菇中心（逻辑坐标）
+  liftDrop: null,     // 落地回弹动画 { t, fromX, fromY }
+  holding: false,     // 长按抱抱已触发（按压中）
+  hugGlow: 0          // 抱抱余韵（秒，按 dt 衰减）
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -5203,6 +5278,35 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   ctx.beginPath(); ctx.ellipse(-16, 43, 9, 5, -0.2, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(16, 43, 9, 5, 0.2, 0, Math.PI * 2); ctx.fill();
 
+  // 拎起/抱抱的视觉形变：在已 translate 到 cx,cy 的坐标系内额外加缩放/倾斜
+  var lifted = !!opts.lifted;
+  var drop = opts.liftDrop;
+  var hug = !!opts.hug;
+  if (lifted || drop || hug) {
+    var lScaleX = 1, lScaleY = 1, lRot = 0;
+    if (drop) {
+      var p = clamp(drop.t / 0.32, 0, 1);
+      var ease = 1 - (1 - p) * (1 - p);
+      var bounce = Math.sin(p * Math.PI) * (1 - p) * 0.16;
+      lScaleX = 1 + 0.08 * (1 - ease) + bounce;
+      lScaleY = 1 - 0.08 * (1 - ease) - bounce;
+    } else if (lifted) {
+      lScaleX = 1.08; lScaleY = 1.08;
+      lRot = Math.sin(t * 3) * 0.05;
+    }
+    if (hug) {
+      // 抱抱：横向拉宽、纵向压扁，轻微左倾
+      lScaleX *= 1.06; lScaleY *= 0.94; lRot += -0.06;
+    }
+    ctx.scale(lScaleX, lScaleY);
+    if (lRot) ctx.rotate(lRot);
+  }
+  // 拎起时下方再加一个投影（落地点的暗示）
+  if (lifted) {
+    ctx.fillStyle = 'rgba(74,59,50,0.10)';
+    ctx.beginPath(); ctx.ellipse(0, 52, 42, 9, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
   // 菌柄
   ctx.fillStyle = '#FFF8EC';
   ctx.beginPath();
@@ -5279,6 +5383,10 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   if (mood === 'curious') eyeS = 1.14;
   else if (mood === 'excited') eyeS = 1.08;
   else if (mood === 'miss') { eyeOY = 1.2; eyeS = 0.95; }
+  // 拎起时眼睛瞪大（惊讶/开心）
+  if (opts.lifted) eyeS *= 1.22;
+  // 抱抱时眼睛眯眯（满足）
+  if (opts.hug) eyeS *= 0.7;
   if (blink) {
     ctx.strokeStyle = '#4A3B32'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-14 + eyeOX, 9); ctx.lineTo(-6 + eyeOX, 9); ctx.stroke();
@@ -5317,11 +5425,14 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   // 道具
   var prop = opts.prop || '';
   if (opts.grow >= 2) drawMushroomGrow(opts.grow);
-  if (opts.scarf) drawMushroomScarf();
-  if (opts.bow) drawMushroomBow();
+  // 围巾 / 蝴蝶结：outfit 优先（scarfColor/bowColor 非空时按颜色画），否则按 bond/streak 默认
+  var scarfColor = opts.scarfColor || '#E8837A';
+  var bowColor = opts.bowColor || '#F7D98A';
+  if (opts.scarf) drawMushroomScarf(scarfColor);
+  if (opts.bow) drawMushroomBow(bowColor);
   if (prop === 'sprout') drawMushroomSprout(opts.bloom);
-  else if (prop === 'scarf') drawMushroomScarf();
-  else if (prop === 'bow') drawMushroomBow();
+  else if (prop === 'scarf') drawMushroomScarf(scarfColor);
+  else if (prop === 'bow') drawMushroomBow(bowColor);
   else if (prop === 'pot') {
     fillRR(-44, 24, 26, 18, 5, '#C99078');
     ctx.strokeStyle = '#FFF5E6'; ctx.lineWidth = 2;
@@ -5363,7 +5474,48 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     ctx.beginPath(); ctx.arc(hmx - 4, hmy, 2.6, 0, Math.PI * 2); ctx.arc(hmx + 4, hmy, 2.6, 0, Math.PI * 2); ctx.fill();
     text('♪', 46, hmy - 8, 10, '#E8837A', 'center', 'bold');
   }
+  // 衣帽间 extras：眼镜 / 帽尖小花（在已 translate 到蘑菇中心、已 scale 的坐标系内）
+  if (opts.extras && opts.extras.length) {
+    for (var ei = 0; ei < opts.extras.length; ei++) {
+      var ew = wardrobeById(opts.extras[ei]);
+      if (!ew) continue;
+      if (ew.id === 'extra-glasses') drawMushroomExtraGlasses();
+      else if (ew.id === 'extra-flower') drawMushroomExtraFlower(t);
+    }
+  }
+  // 抱抱：帽尖冒 2~3 个上浮爱心（确定性偏移，别真随机）
+  if (opts.hug) {
+    for (var hi = 0; hi < 3; hi++) {
+      var hp = (t * 0.9 + hi * 0.4) % 1;
+      var hx = -14 + hi * 14 + Math.sin((t + hi) * 2) * 3;
+      var hy2 = -78 - hp * 26;
+      ctx.globalAlpha = clamp(1 - hp, 0, 1) * 0.85;
+      text('♥', hx, hy2, 10, '#F0A6BE', 'center', 'bold');
+    }
+    ctx.globalAlpha = 1;
+  }
   ctx.restore();
+}
+
+// 衣帽间 extras 的小绘制助手（画在已 translate 到蘑菇中心、已 scale 的坐标系内）
+function drawMushroomExtraGlasses() {
+  ctx.strokeStyle = '#5A4A3E'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(-9, 9, 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(9, 9, 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-2, 9); ctx.lineTo(2, 9); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath(); ctx.arc(-9, 9, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(9, 9, 6, 0, Math.PI * 2); ctx.fill();
+}
+function drawMushroomExtraFlower(t) {
+  var fy = -72 + Math.sin(t * 2) * 2;
+  ctx.fillStyle = '#F0A6BE';
+  for (var p = 0; p < 5; p++) {
+    var a = (Math.PI * 2 * p) / 5 - Math.PI / 2;
+    ctx.beginPath(); ctx.arc(-30 + Math.cos(a) * 4, fy + Math.sin(a) * 4, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#F7D98A';
+  ctx.beginPath(); ctx.arc(-30, fy, 2.4, 0, Math.PI * 2); ctx.fill();
 }
 
 // 蘑菇装饰/道具绘制助手：从 drawMushroom 拆出的小块，画在已 translate 到蘑菇中心、已 scale 的坐标系内
@@ -5393,14 +5545,15 @@ function drawMushroomSprout(bloom) {
     ctx.beginPath(); ctx.arc(0, -100, 2.2, 0, Math.PI * 2); ctx.fill();
   }
 }
-function drawMushroomScarf() {
-  ctx.strokeStyle = '#E8837A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+function drawMushroomScarf(color) {
+  var c = color || '#E8837A';
+  ctx.strokeStyle = c; ctx.lineWidth = 7; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(0, 6, 18, -4); ctx.stroke();
-  ctx.fillStyle = '#E8837A';
-  fillRR(12, -2, 9, 24, 4, '#E8837A', '#D26E66', 1);
+  fillRR(12, -2, 9, 24, 4, c, '#D26E66', 1);
 }
-function drawMushroomBow() {
-  ctx.fillStyle = '#F7D98A';
+function drawMushroomBow(color) {
+  var c = color || '#F7D98A';
+  ctx.fillStyle = c;
   ctx.beginPath(); ctx.ellipse(-12, -66, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(12, -66, 10, 6, 0.4, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#E8B75B';
@@ -5592,7 +5745,10 @@ function drawHome(t) {
   fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
   var beat = Math.floor(t / IDLE_PERIOD);
   var line = slot.act;
-  if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
+  // 拎起 / 落地 / 抱抱专属台词优先
+  if (ui.lifted || ui.liftDrop) line = LIFT_LINES[hashStr('lift|' + todayKey() + '|' + beat) % LIFT_LINES.length];
+  else if (ui.hugGlow > 0) line = HUG_LINES[hashStr('hug|' + todayKey() + '|' + beat) % HUG_LINES.length];
+  else if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
   else if (beat % 2 === 1) line = idleAct.text;
   else if (randBy(daySeed) > 0.6) line = cap.desc;
   drawTextLines(line, 42, barY + 22, 290, 12, C.ink, 17, 'left');
@@ -5642,22 +5798,39 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
 }
 // 场景卡里的小菇 + 摸摸互动 + 来客小菇 + 今日一问入口
 function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY) {
+  // 蘑菇绘制位置：拎起跟手 / 落地回弹 / 默认
+  var px = mx, py = my, ps = ms, pdrop = false;
+  if (ui.lifted) { px = ui.liftX; py = ui.liftY; ps = ms * 1.08; }
+  else if (ui.liftDrop) {
+    var dp = clamp(ui.liftDrop.t / 0.32, 0, 1);
+    var ease = 1 - (1 - dp) * (1 - dp);
+    px = ui.liftDrop.fromX + (mx - ui.liftDrop.fromX) * ease;
+    py = ui.liftDrop.fromY + (my - ui.liftDrop.fromY) * ease + Math.sin(dp * Math.PI) * (1 - dp) * -8;
+    pdrop = true;
+  }
   var prop = slot.scene === 'kitchen' ? 'pot' :
              slot.scene === 'coffee' ? 'cup' :
              slot.scene === 'forest' ? 'pinecone' :
              slot.scene === 'night' ? 'blanket' :
              cap.rare ? 'star' : (si % 3 === 0 ? 'note' : '');
   if (!prop && unreadLetters() > 0) prop = 'mail';
-  // 小雨天彩蛋：没有道具的小菇会自己撑一把小花伞（不覆盖既有道具/场景道具）
-  if (!prop && todayWeather().k === 'rain') prop = 'umbrella';
+  // 衣帽间：outfit.prop 优先于场景/天气雨伞
+  var ofProp = (state.outfit && state.outfit.prop) ? outfitPropOf(state.outfit.prop) : '';
+  if (ofProp) prop = ofProp;
+  // 小雨天彩蛋：没有道具（含 outfit）的小菇会自己撑一把小花伞（不覆盖既有道具/场景道具）
+  if (!prop && !ofProp && todayWeather().k === 'rain') prop = 'umbrella';
   var idlePhase = (t / IDLE_PERIOD) % 1;
-  drawMushroom(mx, my, ms, cap, t, wearOpts({
+  var baseOpts = {
     prop: prop, mood: moodState.face, idle: idleAct.k, idlePhase: idlePhase,
-    happyMark: moodState.key === 'happy' && ui.petGlow > 0
-  }));
-  // 来串门的好友小菇
+    happyMark: moodState.key === 'happy' && ui.petGlow > 0,
+    lifted: ui.lifted,
+    liftDrop: ui.liftDrop,
+    hug: ui.holding || ui.hugGlow > 0
+  };
+  drawMushroom(px, py, ps, cap, t, outfitToOpts(wearOpts(baseOpts)));
+  // 来串门的好友小菇（拎起/落地时不画，避免位置错乱）
   var gc = guestCap();
-  if (gc) {
+  if (gc && !ui.lifted && !ui.liftDrop) {
     drawMushroom(mx + 92, my + 16, Math.max(0.5, ms * 0.62), gc, t + 1.3, { mood: 'happy', prop: guestPropFor(slot, 'note') });
     var gn = guestActCount(currentGuest());
     fillRR(22, cardY + 66, 128, 22, 11, 'rgba(255,253,249,0.92)');
@@ -5667,36 +5840,79 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
       if (currentGuest()) ui.panel = 'visit';
     });
   }
-  // 今日一问入口（有串门小菇时也保留，右移让出位置）
+  // 今日一问入口（有串门小菇时也保留，右移让出位置；拎起态不画，避免误触）
   var qx = gc ? 156 : 22;
   var qw = gc ? 170 : 152;
-  fillRR(qx, cardY + 66, qw, 22, 11, 'rgba(255,253,249,0.92)');
-  var ansTxt = (state.dailyAnswers && state.dailyAnswers[todayKey()]) ? '已答：' + state.dailyAnswers[todayKey()] : dailyQuestion();
-  text(fitText('问 ' + ansTxt, qw - 16, 9.5), qx + 6, cardY + 77, 9.5, '#7A6353');
-  addHot(qx, cardY + 66, qw, 22, function () { openAnswer(); });
-  addHot(mx - 60, my - 75 * ms, 120, 130 * ms, function () {
-    var before = bondInfo(state.petCount).name;
-    state.petCount++;
-    state.coins += 1;
-    if (state.petCount % 8 === 0) state.coins += 5;
-    bumpStat('pets');
-    ui.petGlow = 2.6;
-    save();
-    checkDailyTasks();
-    playSfx('tap');
-    buzz('light');
-    burst(mx, my - 20, cap.hat, state.petCount % 8 === 0 ? 16 : 10);
-    var after = bondInfo(state.petCount);
-    if (after.name !== before) {
-      burst(mx, my - 30, '#F5D98B', 18);
-      showToast('亲近度升到「' + after.name + '」· ' + after.word);
-      if (tipOnce('bond:' + after.name)) {
-        pushMoment('亲近度升到「' + after.name + '」', after.word, state.active || 'blue', 'bond', { bond: after.name });
+  if (!ui.lifted && !ui.liftDrop) {
+    fillRR(qx, cardY + 66, qw, 22, 11, 'rgba(255,253,249,0.92)');
+    var ansTxt = (state.dailyAnswers && state.dailyAnswers[todayKey()]) ? '已答：' + state.dailyAnswers[todayKey()] : dailyQuestion();
+    text(fitText('问 ' + ansTxt, qw - 16, 9.5), qx + 6, cardY + 77, 9.5, '#7A6353');
+    addHot(qx, cardY + 66, qw, 22, function () { openAnswer(); });
+  }
+  // 摸菇热点：拎起 / 落地 / 抱抱按压时不注册（避免重复 pet）
+  if (!ui.lifted && !ui.liftDrop) {
+    addHot(mx - 60, my - 75 * ms, 120, 130 * ms, function petHot() {
+      var before = bondInfo(state.petCount).name;
+      state.petCount++;
+      state.coins += 1;
+      if (state.petCount % 8 === 0) state.coins += 5;
+      bumpStat('pets');
+      ui.petGlow = 2.6;
+      save();
+      checkDailyTasks();
+      playSfx('tap');
+      buzz('light');
+      burst(mx, my - 20, cap.hat, state.petCount % 8 === 0 ? 16 : 10);
+      var after = bondInfo(state.petCount);
+      if (after.name !== before) {
+        burst(mx, my - 30, '#F5D98B', 18);
+        showToast('亲近度升到「' + after.name + '」· ' + after.word);
+        if (tipOnce('bond:' + after.name)) {
+          pushMoment('亲近度升到「' + after.name + '」', after.word, state.active || 'blue', 'bond', { bond: after.name });
+        }
+      } else {
+        showToast(PET_LINES[state.petCount % PET_LINES.length] + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
       }
-    } else {
-      showToast(PET_LINES[state.petCount % PET_LINES.length] + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
-    }
-  });
+    });
+    // 标记该热点为小菇热点（用于长按抱抱 / 拖拽拎起的识别）
+    hotspots[hotspots.length - 1].isPet = true;
+  }
+}
+// 拎起落地：回弹动画 + 音效 + 震动 + 粒子
+function dropMushroom() {
+  ui.lifted = false;
+  ui.liftDrop = { t: 0, fromX: ui.liftX, fromY: ui.liftY };
+  playSfx('tap');
+  buzz('light');
+  // 落地点用默认首页蘑菇位置做粒子
+  var now = new Date();
+  var si = ui.slotOverride >= 0 ? ui.slotOverride : slotIndex(now.getHours());
+  var slot = SLOTS[si];
+  var cap = capById(state.active || (state.owned[0] && state.owned[0].cap) || 'blue');
+  var cardY = 84;
+  var cardH = Math.min(286, Math.max(220, H - 410));
+  var mx = 187, my = cardY + cardH * 0.56;
+  burst(mx, my - 10, cap.hat, 10);
+}
+// 长按抱抱：+1 互动 + 爱心粒子 + 抱抱余韵 + 台词
+function doHug() {
+  var now = new Date();
+  var si = ui.slotOverride >= 0 ? ui.slotOverride : slotIndex(now.getHours());
+  var cap = capById(state.active || (state.owned[0] && state.owned[0].cap) || 'blue');
+  var cardY = 84;
+  var cardH = Math.min(286, Math.max(220, H - 410));
+  var mx = 187, my = cardY + cardH * 0.56;
+  state.petCount++;
+  ui.petGlow = 2.6;
+  ui.hugGlow = 1.6;
+  bumpStat('pets');
+  playSfx('tap');
+  buzz('medium');
+  burst(mx, my - 20, '#F0A6BE', 14);
+  save();
+  checkDailyTasks();
+  var beat = Math.floor(anim.t / IDLE_PERIOD);
+  showToast(HUG_LINES[hashStr('hug|' + todayKey() + '|' + beat) % HUG_LINES.length]);
 }
 // 台词条上的每日一签小徽章
 function drawHomeBarExtras(barY) {
@@ -6572,6 +6788,7 @@ function drawShareSheet(t) {
     { label: '跨年倒计时', icon: '年', fn: function () { openNyCountdownPanel(); } },
     { label: '新年愿望瓶', icon: '瓶', fn: function () { openNyWishPanel(); } },
     { label: '音效与震动', icon: '音', fn: function () { openSettingsPanel(); } },
+    { label: '衣帽间', icon: '衣', fn: function () { openWardrobePanel(); } },
     { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
   ];
   var gridTop = y0 + 60;
@@ -6651,6 +6868,142 @@ function drawSettingsPanel(t) {
   text('关闭后互不影响的两个小开关。', 187, cardY + 224, 9.5, C.ink2, 'center');
   drawButton(44, cardY + 244, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
+}
+// ---------- 衣帽间面板（tap-to-equip 换装）----------
+function openWardrobePanel() {
+  closeOtherPanels();
+  ui.wardrobeScroll = 0;
+  ui.panel = 'wardrobe';
+  playSfx('tap');
+  buzz('light');
+}
+// 在衣帽间小格子里画一件配饰的缩略
+function drawWardrobeThumb(x, y, w) {
+  var id = w.id, slot = w.slot;
+  fillRR(x + 4, y + 4, 56, 56, 10, '#FBF4E8', '#EFE3C6', 1);
+  ctx.save();
+  ctx.translate(x + 32, y + 38);
+  ctx.scale(0.42, 0.42);
+  if (slot === 'prop') {
+    var pkey = outfitPropOf(id);
+    drawMushroom(0, 0, 1, { hat: '#E7847B', spot: '#FFF5E6' }, 0, { prop: pkey });
+  } else if (slot === 'scarf') {
+    drawMushroom(0, 0, 1, { hat: '#E7847B', spot: '#FFF5E6' }, 0, { scarf: true, scarfColor: outfitColorOf(id) });
+  } else if (slot === 'bow') {
+    drawMushroom(0, 0, 1, { hat: '#E7847B', spot: '#FFF5E6' }, 0, { bow: true, bowColor: outfitColorOf(id) });
+  } else if (slot === 'extra') {
+    drawMushroom(0, 0, 1, { hat: '#E7847B', spot: '#FFF5E6' }, 0, { extras: [id] });
+  }
+  ctx.restore();
+}
+function drawWardrobePanel(t) {
+  var cardH = Math.min(540, Math.max(420, H - navH - 80));
+  var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('衣帽间', '轻点穿上、再点脱下 · 搭配会显示在首页', cardY + 28);
+  // 预览：当前 outfit 的大号小菇
+  var cap = capById(state.active || (state.owned[0] && state.owned[0].cap) || 'blue');
+  var previewOpts = outfitToOpts({ mood: 'happy', idle: 'sway', idlePhase: (t / IDLE_PERIOD) % 1 });
+  drawMushroom(187, cardY + 128, 1.1, cap, t, previewOpts);
+  // 分组：prop / scarf / bow / extra
+  var groups = [
+    { label: '手持物', slot: 'prop' },
+    { label: '围巾',   slot: 'scarf' },
+    { label: '蝴蝶结', slot: 'bow' },
+    { label: '小饰',   slot: 'extra' }
+  ];
+  var top = cardY + 200;
+  var viewH = cardH - 200 - 64;
+  var rowH = 74;
+  var items = [];
+  for (var gi = 0; gi < groups.length; gi++) {
+    items.push({ group: groups[gi] });
+    for (var wi = 0; wi < WARDROBE.length; wi++) {
+      if (WARDROBE[wi].slot === groups[gi].slot) items.push({ w: WARDROBE[wi] });
+    }
+  }
+  var contentH = items.length * rowH;
+  if (!ui.wardrobeScroll) ui.wardrobeScroll = 0;
+  ui.wardrobeScroll = clamp(ui.wardrobeScroll, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  for (var ii = 0, ry = top; ii < items.length; ii++, ry += rowH) {
+    var it = items[ii];
+    var iy = ry - ui.wardrobeScroll;
+    if (iy + rowH < top - 2 || iy > top + viewH + 2) continue;
+    if (it.group) {
+      text(it.group.label, 40, iy + 16, 11, C.ink, 'left', 'bold');
+    } else {
+      var wItem = it.w;
+      var avail = !wItem.avail || wItem.avail();
+      fillRR(40, iy + 4, 287, rowH - 8, 12, avail ? '#FBF4E8' : '#F3EEE6', '#EFE3C6', 1);
+      drawWardrobeThumb(48, iy + 6, wItem);
+      text(wItem.name, 112, iy + 24, 11.5, avail ? C.ink : '#B0A99A', 'left', 'bold');
+      text(wItem.line, 112, iy + 40, 9, avail ? C.ink2 : '#C6BBAE', 'left');
+      // 状态：是否已装备
+      var equipped = isOutfitEquipped(wItem);
+      if (equipped) {
+        fillRR(248, iy + 18, 64, 28, 10, '#EAF1E5', '#CFE2C8', 1);
+        text('✓ 已穿', 280, iy + 32, 10, '#597A5C', 'center', 'bold');
+      } else if (avail) {
+        fillRR(248, iy + 18, 64, 28, 10, '#FFF3DC', '#F0DFC0', 1);
+        text('穿上', 280, iy + 32, 10, '#8A6A3C', 'center', 'bold');
+      } else {
+        fillRR(248, iy + 18, 64, 28, 10, '#EAE3D6', '#DDD5C6', 1);
+        text('未解锁', 280, iy + 32, 10, '#B0A99A', 'center', 'bold');
+      }
+      if (avail) {
+        (function (item) {
+          addHot(40, iy + 4, 287, rowH - 8, function () { toggleOutfit(item); });
+        })(wItem);
+      }
+    }
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.wardrobeScroll = clamp(ui.wardrobeScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  drawButton(44, cardY + cardH - 50, 138, 30, '✦ 都脱下', '#EFE4D6', C.ink, 11, function () {
+    state.outfit = { prop: '', scarf: '', bow: '', extras: [] };
+    save();
+    playSfx('tap');
+    buzz('light');
+    showToast('又恢复本来样子啦');
+  });
+  drawButton(194, cardY + cardH - 50, 138, 30, '好啦', '#F8E9E1', '#B06D5F', 11, function () { closeOtherPanels(); playSfx('close'); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
+}
+// 判断某件 WARDROBE 配饰是否已装备
+function isOutfitEquipped(w) {
+  if (!state.outfit) return false;
+  if (w.slot === 'prop') return state.outfit.prop === w.id;
+  if (w.slot === 'scarf') return state.outfit.scarf === w.id;
+  if (w.slot === 'bow') return state.outfit.bow === w.id;
+  if (w.slot === 'extra') return state.outfit.extras && state.outfit.extras.indexOf(w.id) >= 0;
+  return false;
+}
+// 切换装备：已穿则脱下，未穿则穿上（prop/scarf/bow 互斥；extra 增删）
+function toggleOutfit(w) {
+  if (!state.outfit || typeof state.outfit !== 'object') state.outfit = { prop: '', scarf: '', bow: '', extras: [] };
+  if (w.slot === 'prop') {
+    state.outfit.prop = (state.outfit.prop === w.id) ? '' : w.id;
+  } else if (w.slot === 'scarf') {
+    state.outfit.scarf = (state.outfit.scarf === w.id) ? '' : w.id;
+  } else if (w.slot === 'bow') {
+    state.outfit.bow = (state.outfit.bow === w.id) ? '' : w.id;
+  } else if (w.slot === 'extra') {
+    if (!Array.isArray(state.outfit.extras)) state.outfit.extras = [];
+    var idx = state.outfit.extras.indexOf(w.id);
+    if (idx >= 0) state.outfit.extras.splice(idx, 1);
+    else state.outfit.extras.push(w.id);
+  }
+  save();
+  playSfx('tap');
+  buzz('light');
+  burst(187, 240, '#F0A6BE', 8);
 }
 // ---------- 今日日记面板 ----------
 function drawDiaryPanel(t) {
@@ -8508,6 +8861,7 @@ function drawPanels(t) {
   else if (ui.panel === 'diary') drawDiaryPanel(t);
   else if (ui.panel === 'missed') drawMissedPanel(t);
   else if (ui.panel === 'settings') drawSettingsPanel(t);
+  else if (ui.panel === 'wardrobe') drawWardrobePanel(t);
   else closeOtherPanels();
 }
 
@@ -8557,6 +8911,11 @@ function frame() {
   }
   if (ui.toastTimer > 0) ui.toastTimer -= dt;
   if (ui.petGlow > 0) ui.petGlow = Math.max(0, ui.petGlow - dt);
+  if (ui.hugGlow > 0) ui.hugGlow = Math.max(0, ui.hugGlow - dt);
+  if (ui.liftDrop) {
+    ui.liftDrop.t += dt;
+    if (ui.liftDrop.t > 0.32) ui.liftDrop = null;
+  }
 
   if (ui.boxPhase === 'shake') {
     ui.boxTimer -= dt;
@@ -8625,27 +8984,67 @@ function hit(x, y) {
 }
 var touchStartY = 0;
 var touchLastY = 0;
+var touchStartX = 0;
+var touchStartTime = 0;
+var touchStartHot = null;
+var touchHoldTimer = null;
 var dragged = false;
+// 首页小菇热点识别：摸菇 handler 形参个数为 0（普通 tap），且坐标在场景卡内
+function isPetHot(h) { return !!(h && h.isPet); }
 WX.onTouchStart(function (e) {
   if (e.touches && e.touches.length) {
+    touchStartX = e.touches[0].clientX / K;
     touchStartY = e.touches[0].clientY / K;
     touchLastY = touchStartY;
+    var h = hit(e.touches[0].clientX / K, touchStartY - TOP);
+    touchStartHot = h;
   }
   dragged = false;
+  // 长按抱抱：起始点落在小菇热点上才起计时
+  if (touchHoldTimer) { clearTimeout(touchHoldTimer); touchHoldTimer = null; }
+  if (isPetHot(touchStartHot)) {
+    ui.holding = false;
+    touchHoldTimer = setTimeout(function () {
+      if (!dragged) ui.holding = true;
+    }, 400);
+  }
 });
 WX.onTouchMove(function (e) {
   if (e.touches && e.touches.length) {
+    var curX = e.touches[0].clientX / K;
     var curY = e.touches[0].clientY / K;
-    if (Math.abs(curY - touchStartY) > 12) dragged = true;
+    if (Math.abs(curY - touchStartY) > 12 || Math.abs(curX - touchStartX) > 12) {
+      if (!dragged) {
+        // 第一次越过阈值：若起始是小菇热点，切到拎起态
+        if (isPetHot(touchStartHot) && ui.tab === 'home') {
+          ui.lifted = true;
+          ui.liftX = touchStartX;
+          ui.liftY = touchStartY - TOP;
+          ui.holding = false;
+        }
+      }
+      dragged = true;
+      if (touchHoldTimer) { clearTimeout(touchHoldTimer); touchHoldTimer = null; }
+    }
+    // 拎起期间：蘑菇跟手
+    if (ui.lifted) {
+      ui.liftX = curX;
+      ui.liftY = curY - TOP;
+    }
     // 拖动回调接收本次移动增量（累计位移会让滚动多走好几倍）
     var stepY = curY - touchLastY;
     touchLastY = curY;
-    var h = hit(e.touches[0].clientX / K, curY - TOP);
+    var h = hit(curX, curY - TOP);
     if (h && h.fn.length >= 5) h.fn(0, 0, 0, 0, stepY);
   }
 });
 WX.onTouchEnd(function (e) {
+  if (touchHoldTimer) { clearTimeout(touchHoldTimer); touchHoldTimer = null; }
+  // 拎起落地：优先处理
+  if (ui.lifted) { dropMushroom(); return; }
   if (dragged) return;
+  // 长按抱抱
+  if (ui.holding) { ui.holding = false; doHug(); return; }
   var pt = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
   if (!pt) return;
   var h = hit(pt.clientX / K, pt.clientY / K - TOP);
