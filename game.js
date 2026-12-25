@@ -746,7 +746,7 @@ function savePoster() {
     showToast(isMoment ? '当前环境暂不支持保存图片，先在真机试试吧' : '当前环境暂不支持保存图片，可以先转发给朋友');
     return;
   }
-  if (isMoment) saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function () { markMomentShared('save'); });
+  if (isMoment) saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function (act) { markMomentShared(act === 'share' ? 'share' : 'save'); });
   else saveImageToAlbum(file, '保存好啦，可以发给朋友或发圈啦');
 }
 function shareMomentPoster() {
@@ -756,7 +756,8 @@ function shareMomentPoster() {
     try {
       WX.showShareImageMenu({
         path: file,
-        success: function () { markMomentShared('share'); }
+        success: function () { markMomentShared('share'); },
+        fail: function () { showToast('可以点「保存到相册」再发朋友圈'); }
       });
       return;
     } catch (e) {}
@@ -1080,10 +1081,12 @@ function shareTitle(kind, extra) {
     return '「' + tmc.name + '」节气明信片：' + (extra.wish || tmc.line);
   }
   if (kind === 'moment') {
+    var mcapId = isValidCap(extra.cap) ? extra.cap : (state.active || 'blue');
+    var mcap = capById(mcapId);
     var evm = LIFE_EVENTS[(parseInt(extra.e, 10) || 0) % LIFE_EVENTS.length];
     if (extra.a) return '今日一问：' + dailyQuestion() + ' 我的答案是「' + extra.a + '」';
-    if (evm) return '我的 ' + cap.name + ' 今天「' + evm.title + '」，你的小菇呢？';
-    return '我的 ' + cap.name + ' 今天也在慢慢过日子';
+    if (evm) return '我的 ' + mcap.name + ' 今天「' + evm.title + '」，你的小菇呢？';
+    return '我的 ' + mcap.name + ' 今天也在慢慢过日子';
   }
   if (kind === 'answer') return extra.a
     ? '今日一问：' + dailyQuestion() + ' 我的答案是「' + extra.a + '」'
@@ -3062,7 +3065,7 @@ function drawIncomingPanel(t) {
     });
   } else if (inc.kind === 'moment') {
     drawOverlayTitle('朋友分享的小日子', cap.name + ' 的主人 · ' + (inc.d || '').slice(5).replace('-', '/'), 180);
-    drawMushroom(187, 236, 0.46, cap, t, { mood: 'happy' });
+    drawMushroom(187, 232, 0.42, cap, t, { mood: 'happy' });
     var mline;
     if (inc.a) {
       mline = '今日一问：' + dailyQuestion(inc.d) + '\n答：「' + inc.a + '」';
@@ -3070,7 +3073,7 @@ function drawIncomingPanel(t) {
       var incEv = LIFE_EVENTS[(parseInt(inc.e, 10) || 0) % LIFE_EVENTS.length];
       mline = incEv.title + '\n' + incEv.line;
     }
-    drawTextLines(mline, 187, 288, 260, 11, C.ink, 17, 'center', 'bold');
+    drawTextLines(mline, 187, 268, 270, 10.5, C.ink, 15, 'center', 'bold');
     drawButton(44, 340, 138, 36, '✦ 我也晒一张', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); openMomentPanel(); });
     drawButton(194, 340, 137, 36, '去答今日一问', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openAnswer(); });
   } else if (inc.kind === 'termcard') {
@@ -3507,10 +3510,11 @@ function handleLaunchQuery(q) {
     ui.tab = 'home';
     receiveTermCard(q);
   } else if (scene === 'moment') {
+    closeOtherPanels();
     ui.tab = 'home';
     ui.incoming = {
       kind: 'moment', cap: gapCapFallback(capId),
-      a: qVal(q, 'a'), e: qVal(q, 'e'), md: qVal(q, 'md'), d: qVal(q, 'd') || todayKey()
+      a: cleanText(qVal(q, 'a'), 24), e: qVal(q, 'e'), md: qVal(q, 'md'), d: qVal(q, 'd') || todayKey()
     };
     ui.panel = 'incoming';
   } else if (scene === 'answer') {
