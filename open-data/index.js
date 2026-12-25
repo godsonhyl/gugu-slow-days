@@ -102,11 +102,13 @@ function todayLine(today, day) {
   var wkLine = (today.wk || 0) > 0 ? ' · 本周 ' + today.wk + ' 步' : '';
   var sgLine = '';
   if (today.sg && SIGNS[today.sg]) sgLine = ' · ♠ ' + SIGNS[today.sg];
+  var decoLine = '';
+  if (today.dc && today.dc.length) decoLine = ' · 装饰 ' + today.dc.length + ' 件';
   if (today.a) return '答：' + String(today.a).slice(0, 12) + extra + titleLine + wishLine;
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
   var chName = today.ch && CHALLENGES[today.ch];
   var chLine = chName ? ' · 挑战 ' + chName : '';
-  return nameLine + '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wkLine + sgLine + wishLine;
+  return nameLine + '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wkLine + sgLine + decoLine + wishLine;
 }
 function isPoked(i) {
   var p = layout && layout.poked;

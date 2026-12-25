@@ -350,7 +350,8 @@ var TITLES = [
   { id: 'writer',    name: '写信的人', desc: '收到 3 封小纸条' },
   { id: 'owl',       name: '晚睡小菇', desc: '在夜晚时段打开过小日子' },
   { id: 'sunset',    name: '日落收藏家', desc: '陪朋友看过一次日落' },
-  { id: 'traveler',  name: '时间旅人', desc: '拆开过一封慢递信' }
+  { id: 'traveler',  name: '时间旅人', desc: '拆开过一封慢递信' },
+  { id: 'decorator',name: '菇窝设计师', desc: '在杂货铺攒齐 5 件小物件' }
 ];
 
 // 小剧场接龙：朋友接的下一格
@@ -441,6 +442,182 @@ function mateCount() {
   var n = 0;
   for (var k in state.mates) n++;
   return n;
+}
+
+// ---------- 菇窝装修 · 杂货铺 ----------
+// 物件表：id/名称/价格（菇币）或 dup=true 表示用一只重复款折换；season 表示季节限定（当年有效）
+var DECOS = [
+  { id: 'windchime', name: '小风铃',   price: 40, line: '风一吹就叮叮响' },
+  { id: 'lamp',      name: '小路灯',   price: 50, line: '晚回家也不怕黑' },
+  { id: 'mailbox',   name: '小信箱',   price: 50, line: '朋友的纸条都收这里' },
+  { id: 'swing',     name: '小秋千',   price: 80, line: '摇啊摇，慢慢晃' },
+  { id: 'cushion',   name: '软蒲团',   price: 40, line: '坐下就不想起来了' },
+  { id: 'birdhouse', name: '小鸟窝',   price: 60, line: '有小鸟来做客' },
+  { id: 'teapot',    name: '小茶壶',   price: 60, line: '咕嘟咕嘟，冒热气' },
+  { id: 'umbrella',  name: '小花伞',   price: 50, line: '下雨天也好心情' },
+  { id: 'calendar',  name: '小挂历',   price: 40, line: '把日子一天天翻过去' },
+  { id: 'lantern',   name: '小灯笼',   price: 60, line: '暖黄的光，软软的夜' },
+  { id: 'plaque',    name: '心愿木牌', dup: true, line: '用一只重复小菇换来的' },
+  { id: 'flowerbed', name: '小花坛',   dup: true, line: '把重复的小菇种成了花' }
+];
+var DECO_MAX = 4;
+function decoById(id) {
+  for (var i = 0; i < DECOS.length; i++) if (DECOS[i].id === id) return DECOS[i];
+  return null;
+}
+function ownedDecos() {
+  if (!Array.isArray(state.decoOwned)) return [];
+  var out = [];
+  for (var i = 0; i < state.decoOwned.length; i++) if (decoById(state.decoOwned[i])) out.push(state.decoOwned[i]);
+  return out;
+}
+function hasDeco(id) { return ownedDecos().indexOf(id) >= 0; }
+// 当前摆放（最多 4 件，未拥有自动剔除）
+function placedDecos() {
+  if (!Array.isArray(state.deco)) state.deco = [];
+  var owned = ownedDecos();
+  var out = [];
+  for (var i = 0; i < state.deco.length && out.length < DECO_MAX; i++) {
+    if (owned.indexOf(state.deco[i]) >= 0 && out.indexOf(state.deco[i]) < 0) out.push(state.deco[i]);
+  }
+  return out;
+}
+function togglePlaceDeco(id) {
+  if (!hasDeco(id)) { showToast('还没有这件小物件哦'); return; }
+  if (!Array.isArray(state.deco)) state.deco = [];
+  var idx = state.deco.indexOf(id);
+  if (idx >= 0) {
+    state.deco.splice(idx, 1);
+    save();
+    showToast('已把「' + decoById(id).name + '」收起来');
+    return;
+  }
+  if (state.deco.length >= DECO_MAX) { showToast('菇窝里最多摆 ' + DECO_MAX + ' 件，先收起一件吧'); return; }
+  state.deco.push(id);
+  save();
+  burst(187, 260, '#F5D98B', 10);
+  showToast('「' + decoById(id).name + '」摆进菇窝啦');
+}
+function buyDeco(id) {
+  var d = decoById(id);
+  if (!d) return;
+  if (hasDeco(id)) { showToast('已经拥有这件啦'); return; }
+  if (d.dup) {
+    var caps = dupCaps();
+    if (!caps.length) { showToast('拆到重复款后，可以来这里折一件小物件'); return; }
+    state.dups[caps[0]] = dupCount(caps[0]) - 1;
+  } else {
+    if (state.coins < d.price) { showToast('菇币还差一点点，陪小菇玩玩就能攒到'); return; }
+    state.coins -= d.price;
+  }
+  if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
+  state.decoOwned.push(id);
+  save();
+  burst(187, 260, '#F5D98B', 12);
+  showToast('「' + d.name + '」买好啦，摆进菇窝看看');
+}
+function openShopPanel() { closeOtherPanels(); ui.shopScroll = 0; ui.panel = 'shop'; }
+
+// 画已摆放的物件（叠在场景上；w/h 用于小图时缩放）
+function drawDecoLayer(x, y, w, h, t) {
+  var list = placedDecos();
+  if (!list.length) return;
+  var s = Math.max(0.5, Math.min(1.15, w / 343));
+  var groundY = y + h * 0.72;
+  // 固定槽位（相对布局），按摆放顺序取
+  var slots = [
+    { dx: 0.18, dy: 0 }, { dx: 0.82, dy: 0 },
+    { dx: 0.18, dy: -0.16 }, { dx: 0.82, dy: -0.16 }
+  ];
+  for (var i = 0; i < list.length && i < DECO_MAX; i++) {
+    var d = decoById(list[i]);
+    if (!d) continue;
+    var sl = slots[i];
+    var dx = x + w * sl.dx;
+    var dy = groundY + sl.dy * h + 18;
+    drawDecoItem(dx, dy, s, d.id, t + i * 0.7);
+  }
+}
+function drawDecoItem(x, y, s, id, t) {
+  ctx.save();
+  if (id === 'windchime') {
+    fillRR(x - 1.5 * s, y - 46 * s, 3 * s, 26 * s, 1.5 * s, '#B08A5E');
+    for (var i = 0; i < 3; i++) {
+      var ang = Math.sin(t * 1.6 + i * 1.9) * 6 * s;
+      ctx.strokeStyle = '#B08A5E'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y - 20 * s); ctx.lineTo(x + ang, y - 4 * s); ctx.stroke();
+      ctx.fillStyle = i % 2 ? '#F5D98B' : '#F2C7C0';
+      ctx.beginPath(); ctx.arc(x + ang, y - 2 * s, 3 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (id === 'lamp') {
+    fillRR(x - 1.5 * s, y - 34 * s, 3 * s, 34 * s, 1.5 * s, '#8A7355');
+    ctx.fillStyle = '#FFE9A8';
+    ctx.beginPath(); ctx.arc(x, y - 38 * s, 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.25 + 0.1 * Math.sin(t * 2);
+    ctx.beginPath(); ctx.arc(x, y - 38 * s, 13 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  } else if (id === 'mailbox') {
+    fillRR(x - 8 * s, y - 20 * s, 16 * s, 20 * s, 5 * s, '#E8A98F', '#C8836A', 1 * s);
+    fillRR(x - 3 * s, y - 15 * s, 6 * s, 4 * s, 2 * s, '#FFF9EC');
+    ctx.fillStyle = '#D26E66';
+    ctx.beginPath(); ctx.moveTo(x - 9 * s, y - 20 * s); ctx.quadraticCurveTo(x, y - 30 * s, x + 9 * s, y - 20 * s); ctx.closePath(); ctx.fill();
+  } else if (id === 'swing') {
+    ctx.strokeStyle = '#B08A5E'; ctx.lineWidth = 1.5 * s;
+    ctx.beginPath(); ctx.moveTo(x - 18 * s, y - 50 * s); ctx.lineTo(x - 6 * s, y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 18 * s, y - 50 * s); ctx.lineTo(x + 6 * s, y); ctx.stroke();
+    var sw = Math.sin(t * 1.2) * 5 * s;
+    fillRR(x - 10 * s + sw, y - 2 * s, 20 * s, 4 * s, 1.5 * s, '#D9B98E');
+  } else if (id === 'cushion') {
+    fillRR(x - 12 * s, y - 9 * s, 24 * s, 10 * s, 5 * s, '#F2C7C0', '#DDA9A0', 1 * s);
+    fillRR(x - 10 * s, y - 13 * s, 20 * s, 8 * s, 4 * s, '#F8DCD6');
+  } else if (id === 'birdhouse') {
+    fillRR(x - 4 * s, y - 30 * s, 3 * s, 30 * s, 1.5 * s, '#8A7355');
+    fillRR(x - 9 * s, y - 48 * s, 18 * s, 18 * s, 3 * s, '#E8C99B', '#C9A476', 1 * s);
+    ctx.fillStyle = '#C9A476';
+    ctx.beginPath(); ctx.moveTo(x - 11 * s, y - 48 * s); ctx.lineTo(x, y - 58 * s); ctx.lineTo(x + 11 * s, y - 48 * s); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#8A7355';
+    ctx.beginPath(); ctx.arc(x, y - 39 * s, 3 * s, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'teapot') {
+    fillRR(x - 10 * s, y - 14 * s, 20 * s, 14 * s, 6 * s, '#F3E3C4', '#D9C1A0', 1 * s);
+    ctx.strokeStyle = '#D9C1A0'; ctx.lineWidth = 1.5 * s;
+    ctx.beginPath(); ctx.arc(x + 12 * s, y - 8 * s, 5 * s, -1.2, 1.2); ctx.stroke();
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#FFFFFF';
+    for (var k = 0; k < 2; k++) {
+      var py = y - 18 * s - k * 8 * s - ((t * 6) % 8) * s;
+      ctx.beginPath(); ctx.arc(x + Math.sin(t * 2 + k) * 3 * s, py, 2.5 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (id === 'umbrella') {
+    fillRR(x - 1 * s, y - 34 * s, 2 * s, 34 * s, 1 * s, '#B08A5E');
+    ctx.fillStyle = '#E8837A';
+    ctx.beginPath(); ctx.arc(x, y - 34 * s, 16 * s, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#D26E66'; ctx.lineWidth = 1 * s;
+    ctx.beginPath(); ctx.moveTo(x, y - 34 * s); ctx.lineTo(x + 16 * s, y - 34 * s); ctx.stroke();
+  } else if (id === 'calendar') {
+    fillRR(x - 11 * s, y - 40 * s, 22 * s, 28 * s, 3 * s, '#FFF9EC', '#D9C1A0', 1 * s);
+    fillRR(x - 11 * s, y - 40 * s, 22 * s, 8 * s, 3 * s, '#E8837A');
+    text(todayKey().slice(8), x, y - 22 * s, 8 * s, C.ink, 'center', 'bold');
+  } else if (id === 'lantern') {
+    fillRR(x - 1 * s, y - 46 * s, 2 * s, 10 * s, 1 * s, '#B08A5E');
+    ctx.fillStyle = '#F5A25B';
+    ctx.beginPath(); ctx.ellipse(x, y - 28 * s, 9 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.25 + 0.1 * Math.sin(t * 2.4);
+    ctx.beginPath(); ctx.arc(x, y - 28 * s, 16 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    fillRR(x - 3 * s, y - 18 * s, 6 * s, 3 * s, 1 * s, '#E8837A');
+  } else if (id === 'plaque') {
+    fillRR(x - 13 * s, y - 34 * s, 26 * s, 26 * s, 4 * s, '#D9B98E', '#C9A476', 1 * s);
+    text('愿', x, y - 20 * s, 11 * s, '#8A7355', 'center', 'bold');
+  } else if (id === 'flowerbed') {
+    fillRR(x - 15 * s, y - 8 * s, 30 * s, 9 * s, 4 * s, '#C9A476', '#B08A5E', 1 * s);
+    var cols = ['#E8837A', '#F5D98B', '#F2C7C0'];
+    for (var fl = 0; fl < 3; fl++) {
+      ctx.fillStyle = cols[fl];
+      ctx.beginPath(); ctx.arc(x - 8 * s + fl * 8 * s, y - 11 * s - Math.sin(t * 1.5 + fl) * 1.5 * s, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 function guestCap() {
@@ -1667,6 +1844,7 @@ function earnedTitleIds() {
   if (state.life && state.life.owl) out.push('owl');
   if (state.life && (state.life.sunset || 0) >= 1) out.push('sunset');
   if (state.life && (state.life.capsules || 0) >= 1) out.push('traveler');
+  if (ownedDecos().length >= 5) out.push('decorator');
   return out;
 }
 function syncTitles() {
@@ -2452,7 +2630,8 @@ function todaySnapshot() {
     d: todayKey(), c: (state.active || 'blue'), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans,
     m: slot ? slot.mood : '', v: g ? g.cap : '', w: wsh ? wsh.id : '', wl: wsh ? (wsh.lit || 0) : 0,
     t: ct ? ct.name : '', ch: todayChallenge().id,
-    dt: daysTogether(), wk: wk, nm: nm ? nm : '', sg: signOf().k
+    dt: daysTogether(), wk: wk, nm: nm ? nm : '', sg: signOf().k,
+    dc: placedDecos().slice(0, DECO_MAX)
   };
 }
 function todayPayload() {
@@ -2615,7 +2794,9 @@ var state = {
   dayMarks: {},
   uid: '',
   uname: '',
-  mates: {}
+  mates: {},
+  decoOwned: [],
+  deco: []
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -2666,6 +2847,9 @@ if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
 if (typeof state.uid !== 'string' || !state.uid) state.uid = '';
 if (typeof state.uname !== 'string') state.uname = '';
 if (!state.mates || typeof state.mates !== 'object') state.mates = {};
+if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
+else state.decoOwned = state.decoOwned.filter(function (id) { return typeof id === 'string' && id; });
+if (!Array.isArray(state.deco)) state.deco = [];
 if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
 function save() {
@@ -3526,6 +3710,8 @@ function drawShareCard(spec, w, h, t) {
   ctx.save();
   rr(sx, sy, sw, sh, 18); ctx.clip();
   drawScene(sx, sy, sw, sh, spec.scene || 'meadow', t || 0);
+  // 菇窝装修也出现在分享卡上（只在自己家的卡：daily/moment/postcard 默认带）
+  if (spec.deco !== false) drawDecoLayer(sx, sy, sw, sh, t || 0);
   ctx.restore();
   rr(sx, sy, sw, sh, 18); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1.5; ctx.stroke();
   var caps = spec.caps || [];
@@ -3910,7 +4096,8 @@ var ui = {
   sunsetIncoming: null,
   raiseIncoming: null,
   shareScroll: 0,
-  matesScroll: 0
+  matesScroll: 0,
+  shopScroll: 0
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -4164,6 +4351,8 @@ function drawScene(x, y, w, h, scene, t) {
       ctx.beginPath(); ctx.ellipse(bfx + 3 * flap, bfy, 4 * flap + 1, 5, 0.3, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // 菇窝装修：已摆放的小物件画在场景最上层（clip 之后、描边之前；小图不画避免拥挤）
+  if (w >= 200) drawDecoLayer(x, y, w, h, t);
   ctx.restore();
   rr(x, y, w, h, 22);
   ctx.strokeStyle = 'rgba(255,255,255,0.8)';
@@ -4695,6 +4884,11 @@ function drawHome(t) {
       drawButton(16, by + 110, 165, 30, chDone ? '✓ 今日挑战已打卡' : '☀ 今日挑战 · ' + todayChallenge().title.slice(0, 6), chDone ? '#EAF1E5' : '#F8E9E1', chDone ? '#597A5C' : '#B06D5F', 10, function () { openChallengePanel(); });
       var dueN = capsuleDueCount();
       drawButton(194, by + 110, 165, 30, dueN > 0 ? ('✉ 慢递信到了 ' + dueN) : '✉ 慢递胶囊', dueN > 0 ? '#FFF3DC' : '#EFE4D6', dueN > 0 ? '#8A6A3C' : C.ink, 10, function () { openCapsulePanel(); });
+    }
+    if (by + 178 < H - navH) {
+      drawButton(16, by + 146, 165, 30, '菇窝装修 · ' + placedDecos().length + '/' + DECO_MAX, '#F3EAE0', '#8A6A3C', 10.5, function () { openShopPanel(); });
+      var sunN = state.sunset && state.sunset.watched ? '已看日落' : '一起看日落';
+      drawButton(194, by + 146, 165, 30, '☀ ' + sunN, '#F8E9E1', '#B06D5F', 10.5, function () { openSunsetPanel(); });
     }
   }
 }
@@ -5329,6 +5523,7 @@ function drawShareSheet(t) {
     { label: '年度报告', icon: '年', fn: function () { openYearPoster(); } },
     { label: '菇友档案', icon: '友', fn: function () { openMatesPanel(); } },
     { label: '每日一签', icon: '签', fn: function () { openSignPanel(); } },
+    { label: '菇窝装修', icon: '装', fn: function () { openShopPanel(); } },
     { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
   ];
   var gridTop = y0 + 60;
@@ -5985,6 +6180,65 @@ function drawMatesPanel(t) {
   }
   drawButton(44, cardY + cardH - 54, 138, 30, '✦ 发张分享卡', '#F8E9E1', '#B06D5F', 11, function () { doShare('daily'); });
   drawButton(194, cardY + cardH - 54, 137, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
+function drawShopPanel(t) {
+  var cardH = Math.min(520, Math.max(380, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('菇窝杂货铺', '用菇币或重复款换小物件，摆进菇窝装点日子', cardY + 28);
+  // 预览：当前菇窝小图（含已摆放物件）
+  drawScene(44, cardY + 56, 287, 92, SLOTS[slotIndex(new Date().getHours())].scene, t);
+  drawMushroom(187, cardY + 124, 0.42, capById(state.active || 'blue'), t, { mood: 'calm' });
+  drawDecoLayer(44, cardY + 56, 287, 92, t);
+  var placed = placedDecos();
+  text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件', 287, cardY + 52, 8.5, C.ink2, 'right');
+  // 列表
+  var top = cardY + 158;
+  var viewH = cardH - 158 - 64;
+  var rowH = 64, contentH = DECOS.length * rowH;
+  ui.shopScroll = clamp(ui.shopScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  for (var i = 0; i < DECOS.length; i++) {
+    var d = DECOS[i];
+    var ry = top + i * rowH - ui.shopScroll;
+    if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
+    fillRR(40, ry, 287, rowH - 6, 12, i % 2 ? '#FBF4E8' : '#FFF9E7', '#EFE3C6', 1);
+    drawDecoItem(72, ry + 42, 0.95, d.id, t + i);
+    var owned = hasDeco(d.id);
+    var isPlaced = placed.indexOf(d.id) >= 0;
+    text(d.name, 108, ry + 22, 11.5, C.ink, 'left', 'bold');
+    text(d.line, 108, ry + 38, 9, C.ink2, 'left');
+    if (owned) {
+      text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 54, 9, '#7AA86F', 'left', 'bold');
+    } else {
+      text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 54, 9, '#B06D5F', 'left', 'bold');
+    }
+    // 右侧按钮
+    var btnW = 78, btnX = 248;
+    if (owned && isPlaced) {
+      drawButton(btnX, ry + 16, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+    } else if (owned) {
+      drawButton(btnX, ry + 16, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+    } else if (d.dup) {
+      var canDup = dupCaps().length > 0;
+      drawButton(btnX, ry + 16, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
+    } else {
+      var canBuy = state.coins >= d.price;
+      drawButton(btnX, ry + 16, btnW, 30, canBuy ? '买下来' : '菇币不足', canBuy ? '#F8E9E1' : '#EAE3D6', canBuy ? '#B06D5F' : '#B0A99A', 10.5, (function (id) { return function () { buyDeco(id); }; })(d.id));
+    }
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.shopScroll = clamp(ui.shopScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  text('菇币 ' + state.coins, 287, cardY + cardH - 36, 9.5, C.ink2, 'right');
+  drawButton(44, cardY + cardH - 50, 271, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
@@ -6983,6 +7237,7 @@ function drawPanels(t) {
   else if (ui.panel === 'raise') drawRaisePanel(t);
   else if (ui.panel === 'capsule') drawCapsulePanel(t);
   else if (ui.panel === 'capsuleCompose') drawCapsuleComposePanel(t);
+  else if (ui.panel === 'shop') drawShopPanel(t);
   else if (ui.panel === 'qrcard') drawQrCardPanel(t);
   else closeOtherPanels();
 }

@@ -118,7 +118,7 @@
 | 盲盒许愿 | 每天可许愿一只想要的小菇，抽中它时额外 +10 菇币并清空好运值；可以发好运卡请好友「借你好运」，好友回借后你的好运值 +1（按 `wid` 去重），之后抽到重复款时好运值会继续累积，攒满 3 点可抵一次额外 +5 菇币。 |
 | 默契问答 | 3 道双人小问题，答完寄给好友猜你的答案；好友选完立刻得到默契度（40% / 60% / 80% / 100%），可把结果寄回去，首次完成 +5 菇币。 |
 | 四格剧场 | 按日期确定性生成今日四格小剧场（场景、小事件、今日一问），可生成竖版四格长图分享；好友点开能「接下一格」寄回，第二天打开你的小剧场会多出朋友接的那一格。 |
-| 我的称号 | 依据收集、陪伴、挑战（累计 / 连续 7 天）、合养开花、点亮心愿、串门、收信、夜晚打开、一起看日落、拆开慢递等进度自动点亮 11 枚称号，可挑选一枚戴在身上，并同步到好友榜 / 同题墙。 |
+| 我的称号 | 依据收集、陪伴、挑战（累计 / 连续 7 天）、合养开花、点亮心愿、串门、收信、夜晚打开、一起看日落、拆开慢递、菇窝装修等进度自动点亮 12 枚称号，可挑选一枚戴在身上，并同步到好友榜 / 同题墙。 |
 | 慢递胶囊 | 写一封 7 / 30 / 100 天后才拆开的慢递信（自己留或寄给朋友），到期当天会提醒你拆信，首次拆开 +3 菇币；还能把拆开的信分享给朋友。 |
 | 晚安卡 / 早安回信 | 晚上给朋友寄一张晚安卡，好友可以回一张「早安回信」，第二天早上送达你的小日子（按 `lid` 去重）。 |
 | 一起看日落 | 发起日落邀请，好友点开就能陪你「看一会儿」日落（双方各 +2 菇币每日首次），并回一张「陪你看日落」卡；当天可与多位朋友一起看。 |
@@ -129,6 +129,7 @@
 | 年度慢日子报告 | 汇总这一年的慢日子：相遇天数、最常陪伴的小菇、挑战打卡天数、便签 / 合影 / 盲盒统计、互动过的菇友数、点亮过的节气，外加「最慢的一天」；生成 280×500 长图可保存到相册或带图分享，真机导出 600×1070（入口在「本周周报」与「晒一晒 → 年度报告」）。 |
 | 菇友档案 | 给自己起个称呼后，每张分享卡都会带上身份；朋友点开你的分享，就会在本地登记成一位「菇友」（含初遇日期、互动次数、最近动态）。点右上角「友」可查看所有菇友，开放数据域好友榜 / 同题墙也会显示对方起的名字。 |
 | 每日一签 | 每天按日期确定抽一支软软的运势签（12 种：晴天签 / 云朵签 / 热茶签 …），首页右下角有入口；可分享给好友，好友打开会看到同一支签的寄语。 |
+| 菇窝装修 | 在「晒一晒 → 菇窝装修」的杂货铺里用菇币或一只重复款换小风铃 / 小路灯 / 小信箱 / 小秋千等 12 件小物件，最多在菇窝里摆 4 件；摆好的物件会出现在首页场景、串门和分享卡里，好友榜也会显示「装饰 N 件」，攒齐 5 件点亮「菇窝设计师」称号。 |
 
 ### 盲盒概率
 
@@ -151,11 +152,12 @@
 - **礼物转送**：重复款盲盒可以生成带 `gid` 的礼物卡分享给好友；好友点开即可领取一只小菇（已拥有则返还 +15 菇币），同一份礼物通过 `claimedGifts` 去重。
 - **表情包 / 明信片 / 朋友圈卡片**：真机通过 `canvas.toTempFilePathSync` 截取当前海报区域，支持 `saveImageToPhotosAlbum` 保存，失败时降级为 `showShareImageMenu`；小程序壳模式下会提示暂不支持。真机通过 `wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })` + `wx.onShareTimeline` 开启右上角「分享到朋友圈」，标题/query 带上今日回答、小事件与节气；小程序壳在 `app.js` 与 `pages/index/index.js` 里注册了 `onShareTimeline` 并转发给 `game.js`。
 - **朋友圈回流**：好友从朋友圈点开 `scene=moment` 的卡片，会看到「朋友分享的小日子」面板（今日小菇、今日一问答案或今日事件），可一键「我也晒一张」或「去答今日一问」。
-- **今日小日子同步**：`wx.setUserCloudStorage` 同时上报 `guguScore` 与 `guguToday`（今日小菇、小事件标题、今日一问答案、今日心愿、称号 `t`、今日挑战 `ch`、菇友称呼 `nm`、本周慢活步数 `wk`、今日一签 `sg` 等），开放数据域据此渲染好友今日动态、称号徽章与称呼。
+- **今日小日子同步**：`wx.setUserCloudStorage` 同时上报 `guguScore` 与 `guguToday`（今日小菇、小事件标题、今日一问答案、今日心愿、称号 `t`、今日挑战 `ch`、菇友称呼 `nm`、本周慢活步数 `wk`、今日一签 `sg`、菇窝装饰 `dc` 等），开放数据域据此渲染好友今日动态、称号徽章与称呼。
 - **激励视频**：盲盒页「看视频 +30 菇币」（每日 2 次）与便签墙「看视频多贴 1 张便签」（每日 1 次），严格在 `onClose` 且 `isEnded` 为真时发奖。
-- **好友菇窝榜与同题墙**：通过 `wx.setUserCloudStorage` 上报分数与今日快照（含心情 `m`、来客小菇 `v`、今日心愿 `w` / 点亮数 `wl`、称号 `t`、今日挑战 `ch`、菇友称呼 `nm`、本周步数 `wk`、今日一签 `sg`），开放数据域 `open-data/index.js` 按 `mode` 读取好友数据，分别渲染榜单（默认，优先显示菇友自起的称呼）或今日同题墙（`mode: 'wall'`）；本地/预览环境自动降级为兜底版式。榜单主域名侧负责前 5 行的「戳一戳」命中区，并把今日已戳的行下标传给开放数据域显示「♥ 戳过」标记。
+- **好友菇窝榜与同题墙**：通过 `wx.setUserCloudStorage` 上报分数与今日快照（含心情 `m`、来客小菇 `v`、今日心愿 `w` / 点亮数 `wl`、称号 `t`、今日挑战 `ch`、菇友称呼 `nm`、本周步数 `wk`、今日一签 `sg`、菇窝装饰 `dc`），开放数据域 `open-data/index.js` 按 `mode` 读取好友数据，分别渲染榜单（默认，优先显示菇友自起的称呼）或今日同题墙（`mode: 'wall'`）；本地/预览环境自动降级为兜底版式。榜单主域名侧负责前 5 行的「戳一戳」命中区，并把今日已戳的行下标传给开放数据域显示「♥ 戳过」标记。
 - **菇友档案与身份**：每张分享 query 自动带上发送方的 `u`（本地生成的 uid）与 `nm`（自起的称呼）；接收方 `handleLaunchQuery` 据此在 `state.mates` 里为发送方建档（初遇日期、互动次数、最近动态），最多保留 60 位菇友，按互动次数倒序展示在「菇友档案」面板（右上角「友」入口）。
 - **年度报告与每日一签**：`scene=year`（带 `y` / `days`）与 `scene=sign`（带 `sg`）复用普通转发 query，好友点开走 `friendSceneHint` 兜底，落成 `ui.incoming` kind `note` 的小动态卡。
+- **菇窝装修**：纯本地玩法，`state.decoOwned` 记录已拥有物件、`state.deco` 记录当前摆放（最多 4 件）；`buyDeco` 用菇币或一只重复款折换（`dup:true` 物件消耗 `state.dups`），`drawDecoLayer` 在场景画完后叠加绘制，首页、串门与分享卡都会带上自己的装饰，今日快照 `dc` 让好友榜也能看到「装饰 N 件」。
 - **小邮局与节气互寄**：复用普通转发 query（`scene=letter` / `letterReply` / `termcard`），好友点开后在本地落库到 `state.letters` / `state.termStamps` 并展示对应面板，同一条分享通过 `lid` 去重。
 - **串门回程与换一换**：`scene=visitReturn` 回程卡、`scene=exchange` 交换卡、`scene=exchangeDone` 交换回执，均复用普通转发 query；交换用 `xid` + `claimedGifts` 去重，回执后双方本地各自完成敲定/归属。
 - **协力目标与许愿池**：`scene=coop` 协力邀请、`scene=coopJoin` 加入回信、`scene=wish` 心愿卡、`scene=wishLit` 点亮回信，同样复用普通转发 query；协力进度按 `wk`（周一日期键）+ `goal` 校验并按 `xid` 去重发奖，心愿点亮按 `wid` 在 `claimedGifts` 去重。
@@ -192,7 +194,7 @@
 
 ```
 .
-├── game.js                 # 小游戏主体：玩法、状态、绘制、社交面板、自动分享卡 / 二维码、年度报告 / 菇友档案 / 每日一签、微信能力（约 7300 行）
+├── game.js                 # 小游戏主体：玩法、状态、绘制、社交面板、自动分享卡 / 二维码、年度报告 / 菇友档案 / 每日一签、微信能力（约 7500 行）
 ├── game.json               # 小游戏配置（竖屏、隐藏状态栏）
 ├── app.js / app.json       # 小程序壳：注入式 wx 适配层（用于云端预览 / 小程序模式）
 ├── pages/index/            # 小程序壳页面：挂载 <canvas type="2d"> 并启动 game.js
@@ -219,7 +221,7 @@
 - 所有进度通过 `wx.setStorageSync` 保存在本地，键名 `gugu_days_save_v1`，不依赖服务端。
 - 每日免费抽、每日广告次数、便签张数、连续陪伴天数、今日一问答案与串门小菇按设备本地日期（`YYYY-MM-DD`）在启动、回到前台及跨零点时刷新/清理；`guguToday` 只上报今天的快照（含今日回答），不保存历史。
 - 小邮局收到的纸条保存在 `state.letters`（最多 30 封），节气印记保存在 `state.termStamps`（按 `TERMS.md` 去重），二者都随本地存档保留；朋友圈打卡奖励通过 `state.tips['momentReward:YYYY-MM-DD']` 每日去重，`dailyStats[day].moments` 记录分享次数。重复款库存保存在 `state.dups`（capId → 数量），好友榜戳一戳通过 `state.pokeDay` / `state.pokedRows` 每天重置。今日心愿保存在 `state.wish`（`{d, id, lit}`，跨天清空），本周协力目标保存在 `state.coop`（`{wk, goal, xid, mate, mateCap, rewarded}`，跨自然周清空）；`claimedGifts` 里用 `lit:<wid>` 与 `co:<xid>` 去重心愿点亮和协力奖励。
-- 新一轮互动玩法的存档字段：`state.challengeDays`（完成今日挑战的日期列表，最多 120 天）与 `state.challengeCount`（`{d, n}` 当日次数）；`state.lucky`（`{d, cap, lent}`，跨天清空）与 `state.luck`（好运值 0–9）；`state.raise`（合养小菇 `{id, cap, mateCap, mine, mate, lastMine, lastMate, bloomed}`）、`state.capsules`（慢递信列表，最多 20 封，`{id, msg, d, open, cap, opened, friend}`）、`state.mornings`（待送达的早安回信，最多 12 封）、`state.sunset`（当日日落邀请 `{d, xid, cap, host, sent, watched, joins}`，跨天清空）、`state.comicNext`（朋友接的小剧场下一格 `{d, cap, line}`）、`state.dayMarks`（按天的日历标记 `{c, e, n, a}`，保留 70 天）、`state.life`（累计里程碑 `{wishes, sunset, capsules, letters, owl, raiseBloom}`，供称号与统计使用）和 `state.title`（当前佩戴称号 id）；`dailyStats` 新增 `challenges`、`raise`、`sunset` 键。慢递信到期、前一晚的早安回信和节气/里程碑一样通过 `milestoneQueue` 弹出可分享卡片。
+- 新一轮互动玩法的存档字段：`state.challengeDays`（完成今日挑战的日期列表，最多 120 天）与 `state.challengeCount`（`{d, n}` 当日次数）；`state.lucky`（`{d, cap, lent}`，跨天清空）与 `state.luck`（好运值 0–9）；`state.raise`（合养小菇 `{id, cap, mateCap, mine, mate, lastMine, lastMate, bloomed}`）、`state.capsules`（慢递信列表，最多 20 封，`{id, msg, d, open, cap, opened, friend}`）、`state.mornings`（待送达的早安回信，最多 12 封）、`state.sunset`（当日日落邀请 `{d, xid, cap, host, sent, watched, joins}`，跨天清空）、`state.comicNext`（朋友接的小剧场下一格 `{d, cap, line}`）、`state.dayMarks`（按天的日历标记 `{c, e, n, a}`，保留 70 天）、`state.life`（累计里程碑 `{wishes, sunset, capsules, letters, owl, raiseBloom}`，供称号与统计使用）和 `state.title`（当前佩戴称号 id）；`dailyStats` 新增 `challenges`、`raise`、`sunset` 键。慢递信到期、前一晚的早安回信和节气/里程碑一样通过 `milestoneQueue` 弹出可分享卡片。菇窝装修存档：`state.decoOwned`（已拥有物件 id 列表）与 `state.deco`（当前摆放 id 列表，最多 4 件）；`dup:true` 物件购买时会消耗一只重复款（`state.dups[capId] - 1`），今日快照 `dc` 字段同步好友榜。
 
 ## 开发备注
 
