@@ -1,0 +1,10 @@
+<canvas
+  type="2d"
+  id="gugu-canvas"
+  class="game-canvas"
+  style="width:{{winW}}px;height:{{winH}}px;"
+  bindtouchstart="onTouchStart"
+  bindtouchmove="onTouchMove"
+  bindtouchend="onTouchEnd"
+  bindtouchcancel="onTouchCancel"
+></canvas>
