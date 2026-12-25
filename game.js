@@ -730,17 +730,18 @@ function togglePlaceDeco(id) {
   showToast('「' + decoById(id).name + '」摆进菇窝啦');
 }
 // 拖动一件已摆放的小物件（归一化坐标，写回 state.deco 并保存）
-function moveDeco(idx, x, y) {
+function moveDeco(idx, x, y, persist) {
   if (!Array.isArray(state.deco) || !state.deco[idx] || typeof state.deco[idx] !== 'object') return;
   state.deco[idx].x = clamp(x, 0, 1);
   state.deco[idx].y = clamp(y, 0, 1);
-  save();
+  // 拖拽过程中每帧只改内存字段（persist=false）；松手时由调用方统一 save() 一次，避免高频写存储
+  if (persist !== false) save();
 }
 // 旋转一件已摆放的小物件（每次 +90°）
-function rotateDeco(idx) {
+function rotateDeco(idx, persist) {
   if (!Array.isArray(state.deco) || !state.deco[idx] || typeof state.deco[idx] !== 'object') return;
   state.deco[idx].r = (((state.deco[idx].r || 0) + 90) % 360 + 360) % 360;
-  save();
+  if (persist !== false) save();
 }
 function buyDeco(id) {
   var d = decoById(id);
@@ -6617,15 +6618,20 @@ function drawAlbum(t) {
   }
   var y = 128;
   // 多只同屏 · 全员合影：已收集 ≥ 2 只时，图鉴顶部排排站一张合影
-  if (state.owned.length >= 2) drawAlbumGroupShot(y, t);
-  if (ui.albumTab === 'caps') drawCapBook(y, t);
-  else if (ui.albumTab === 'scenes') drawSceneBook(y, t);
-  else if (ui.albumTab === 'photos') drawPhotoBook(y, t);
-  else if (ui.albumTab === 'terms') drawTermBook(y, t);
+  // （合影占 96+8 高；内容 tab 的 book 下移让出位置，避免被后续不透明背景盖住；
+  //   rank tab 用整屏好友榜 sharedCanvas 覆盖，不画合影、book 不下移，保持与
+  //   open-data drawBoard 固定行几何 128+78 对齐）
+  var groupH = (state.owned.length >= 2 && ui.albumTab !== 'rank') ? 104 : 0;
+  if (groupH) drawAlbumGroupShot(y, t);
+  var by = y + groupH;
+  if (ui.albumTab === 'caps') drawCapBook(by, t);
+  else if (ui.albumTab === 'scenes') drawSceneBook(by, t);
+  else if (ui.albumTab === 'photos') drawPhotoBook(by, t);
+  else if (ui.albumTab === 'terms') drawTermBook(by, t);
   else {
-    var rh = Math.max(220, H - navH - y - 14);
-    fillRR(16, y, 343, rh, 18, C.paper, C.line, 1);
-    text('好友菇窝榜', 30, y + 22, 12, C.ink, 'left', 'bold');
+    var rh = Math.max(220, H - navH - by - 14);
+    fillRR(16, by, 343, rh, 18, C.paper, C.line, 1);
+    text('好友菇窝榜', 30, by + 22, 12, C.ink, 'left', 'bold');
     // 榜单模式切换：收集榜 / 相伴榜 / 本周慢活榜
     var modes = [
       { k: 'collect', label: '收集' },
@@ -6635,26 +6641,26 @@ function drawAlbum(t) {
     for (var mi = 0; mi < modes.length; mi++) {
       var mx = 200 + mi * 50;
       var mOn = (ui.rankMode || 'collect') === modes[mi].k;
-      fillRR(mx, y + 10, 44, 22, 11, mOn ? C.pink : '#FFF9E7', mOn ? C.pink : C.line, 1);
-      text(modes[mi].label, mx + 22, y + 21, 10, mOn ? '#FFFFFF' : C.ink2, 'center', mOn ? 'bold' : 'normal');
-      (function (mk) { addHot(mx, y + 10, 44, 22, function () {
+      fillRR(mx, by + 10, 44, 22, 11, mOn ? C.pink : '#FFF9E7', mOn ? C.pink : C.line, 1);
+      text(modes[mi].label, mx + 22, by + 21, 10, mOn ? '#FFFFFF' : C.ink2, 'center', mOn ? 'bold' : 'normal');
+      (function (mk) { addHot(mx, by + 10, 44, 22, function () {
         ui.rankMode = mk;
         reportScore(true);
         requestRank(true);
       }); })(modes[mi].k);
     }
     ctx.strokeStyle = C.line; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(30, y + 40); ctx.lineTo(345, y + 40); ctx.stroke();
-    fillRR(30, y + 52, 24, 24, 8, '#F5D98B');
-    text('1', 42, y + 64, 11, '#6B5647', 'center', 'bold');
+    ctx.beginPath(); ctx.moveTo(30, by + 40); ctx.lineTo(345, by + 40); ctx.stroke();
+    fillRR(30, by + 52, 24, 24, 8, '#F5D98B');
+    text('1', 42, by + 64, 11, '#6B5647', 'center', 'bold');
     ctx.fillStyle = C.pink;
-    ctx.beginPath(); ctx.arc(78, y + 64, 15, 0, Math.PI * 2); ctx.fill();
-    text('我', 78, y + 64, 12, '#FFFDF9', 'center', 'bold');
+    ctx.beginPath(); ctx.arc(78, by + 64, 15, 0, Math.PI * 2); ctx.fill();
+    text('我', 78, by + 64, 12, '#FFFDF9', 'center', 'bold');
     var meLabel = (ui.rankMode || 'collect') === 'days' ? ('相伴 ' + daysTogether() + ' 天') :
                   ((ui.rankMode || 'collect') === 'week' ? ('本周 ' + weekStats7() + ' 步') : ('收集 ' + scoreOf() + ' 分'));
-    text('我', 102, y + 60, 11.5, C.ink, 'left', 'bold');
-    text(meLabel, 102, y + 77, 9.5, C.ink2);
-    text('同玩好友榜单将在微信真机同步显示', 187, y + 126, 10.5, C.ink2, 'center');
+    text('我', 102, by + 60, 11.5, C.ink, 'left', 'bold');
+    text(meLabel, 102, by + 77, 9.5, C.ink2);
+    text('同玩好友榜单将在微信真机同步显示', 187, by + 126, 10.5, C.ink2, 'center');
     requestRank();
   }
   if (ui.albumTab === 'rank' && sharedCanvas && sharedCanvas.width > 0 && sharedCanvas.height > 0) {
@@ -7982,23 +7988,31 @@ function drawShopPanel(t) {
     // 命中区（拖动 + 旋转/收起手柄覆盖在物件右下）
     var hitW = 54, hitH = 54;
     var hx = dpx - hitW / 2, hy = dpy - hitH / 2;
-    addHot(hx, hy, hitW, hitH, (function (idx) {
+    // 按物件 id 反查 state.deco 原始下标，不依赖 placedDecos 返回的副本引用
+    // （placedDecos 会做去重/过滤，副本与原数组下标可能错位，导致 move/rotate 改错件）
+    var srcIdx = decoEntryIndex(pe.id);
+    addHot(hx, hy, hitW, hitH, (function (id) {
       return function (x, y, sx, sy, moveY, moveX) {
         if (moveY || moveX) {
+          var i2 = decoEntryIndex(id);
+          if (i2 < 0) return;
           var nx = (moveX || 0) / (pvW * 0.84);
           var ny = (moveY || 0) / (pvH * 0.6);
-          var base = state.deco[idx];
-          if (base && typeof base === 'object') moveDeco(idx, base.x + nx, base.y + ny);
+          moveDeco(i2, state.deco[i2].x + nx, state.deco[i2].y + ny, false);
+          ui.decoDragDirty = true;
         }
       };
-    })(state.deco.indexOf(pe) >= 0 ? state.deco.indexOf(pe) : pi));
+    })(pe.id));
     // ↻ 旋转手柄
     var rotBX = dpx + 18, rotBY = dpy - 30;
     fillRR(rotBX - 9, rotBY - 9, 18, 18, 9, 'rgba(255,253,249,0.9)', '#EADCC8', 1);
     text('↻', rotBX, rotBY, 11, '#B06D5F', 'center', 'bold');
-    addHot(rotBX - 11, rotBY - 11, 22, 22, (function (idx) {
-      return function () { rotateDeco(idx); playSfx('tap'); buzz('light'); };
-    })(state.deco.indexOf(pe) >= 0 ? state.deco.indexOf(pe) : pi));
+    addHot(rotBX - 11, rotBY - 11, 22, 22, (function (id) {
+      return function () {
+        var i2 = decoEntryIndex(id);
+        if (i2 >= 0) { rotateDeco(i2, false); playSfx('tap'); buzz('light'); save(); }
+      };
+    })(pe.id));
     // ✕ 收起手柄
     var rmBX = dpx - 20, rmBY = dpy - 30;
     fillRR(rmBX - 9, rmBY - 9, 18, 18, 9, 'rgba(255,253,249,0.9)', '#EADCC8', 1);
@@ -8657,10 +8671,16 @@ function drawPosterPanel(t) {
 
 function drawReportPanel(t) {
   var r = weeklyReport();
+  // 慢生活回顾卡片区（drawReviewCards）：标题+两卡总高约 146pt。
+  // 面板高度按屏幕动态加高，让回顾卡落在背景框内，避免与年度报告按钮同屏挤压。
+  // 短屏 H 较小时卡片区起点上移，但仍保持背景能包住；极限短屏保证至少 200 余量。
+  var reviewH = 150;
+  var cardH = 410 + reviewH;
+  var cardY = clamp(Math.round((H - cardH) / 2), 60, 118);
   drawDim(0.36);
-  drawCardBox(20, 118, 335, 410);
-  drawOverlayTitle('本周慢日子周报', '和 ' + capById(state.active || 'blue').name + ' 一起走过', 148);
-  var cx = 48, cy = 210, cw = 279, ch = 120;
+  drawCardBox(20, cardY, 335, cardH);
+  drawOverlayTitle('本周慢日子周报', '和 ' + capById(state.active || 'blue').name + ' 一起走过', cardY + 30);
+  var cx = 48, cy = cardY + 92, cw = 279, ch = 120;
   var maxV = 1;
   for (var i = 0; i < r.days.length; i++) if (r.days[i].total > maxV) maxV = r.days[i].total;
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 1;
@@ -8673,22 +8693,23 @@ function drawReportPanel(t) {
     fillRR(bx, cy + ch - bh, bw, bh, 6, d.total ? C.pink : '#EFE5D8');
     text(d.label, bx + bw / 2, cy + ch + 14, 8.5, C.ink2, 'center');
   }
-  text('点一点 ' + r.pets + ' · 便签 ' + r.notes + ' · 合影 ' + r.photos + ' · 盲盒 ' + r.draws, 187, 368, 10.5, C.ink, 'center', 'bold');
-  text('已相伴 ' + r.daysCount + ' 天 · 连续陪伴 ' + (state.streak || 1) + ' 天', 187, 390, 10.5, C.ink2, 'center');
-  drawButton(30, 408, 96, 34, '✦ 分享周报', C.pink, '#FFFFFF', 11, function () {
+  text('点一点 ' + r.pets + ' · 便签 ' + r.notes + ' · 合影 ' + r.photos + ' · 盲盒 ' + r.draws, 187, cy + ch + 58, 10.5, C.ink, 'center', 'bold');
+  text('已相伴 ' + r.daysCount + ' 天 · 连续陪伴 ' + (state.streak || 1) + ' 天', 187, cy + ch + 80, 10.5, C.ink2, 'center');
+  var btnY = cy + ch + 98;
+  drawButton(30, btnY, 96, 34, '✦ 分享周报', C.pink, '#FFFFFF', 11, function () {
     doShare('report', { n: r.total });
   });
-  drawButton(136, 408, 96, 34, '✦ 周报长图', '#EAF1E5', '#597A5C', 11, function () { openReportPoster(); });
-  drawButton(242, 408, 102, 34, '✦ 月度手账', '#FFF3DC', '#8A6A3C', 11, function () { openMonthPoster(); });
-  drawButton(242, 446, 102, 28, '✦ 年度报告', '#F8E9E1', '#B06D5F', 10.5, function () { openYearPoster(); });
-  drawOverlayClose(484, function () { closeOtherPanels(); });
-  // 慢生活回顾：两张软卡片（本周高光 + 本月最暖回信）
-  drawReviewCards(t);
+  drawButton(136, btnY, 96, 34, '✦ 周报长图', '#EAF1E5', '#597A5C', 11, function () { openReportPoster(); });
+  drawButton(242, btnY, 102, 34, '✦ 月度手账', '#FFF3DC', '#8A6A3C', 11, function () { openMonthPoster(); });
+  drawButton(242, btnY + 38, 102, 28, '✦ 年度报告', '#F8E9E1', '#B06D5F', 10.5, function () { openYearPoster(); });
+  drawOverlayClose(cardY + cardH - 34, function () { closeOtherPanels(); });
+  // 慢生活回顾：两张软卡片（本周高光 + 本月最暖回信）紧贴按钮区下方
+  drawReviewCards(t, btnY + 66);
 }
 // 慢生活回顾卡片：本周高光 + 本月最暖回信，复用 report/letter 分享
 // 短屏整体上移，保证 close 按钮与两张卡片都落在可视区（卡片区总高 ~146）
-function drawReviewCards(t) {
-  var y0 = H - 204 < 530 ? H - 204 : 530;
+function drawReviewCards(t, y0) {
+  if (y0 == null) y0 = H - 204 < 530 ? H - 204 : 530;
   // 标题分隔
   text('慢生活回顾', 30, y0, 11, C.ink, 'left', 'bold');
   fillRR(28, y0 + 8, 319, 1, 1, '#F0E5D8');
@@ -9354,6 +9375,8 @@ WX.onTouchMove(function (e) {
 });
 WX.onTouchEnd(function (e) {
   if (touchHoldTimer) { clearTimeout(touchHoldTimer); touchHoldTimer = null; }
+  // 家具拖拽松手：moveDeco 在拖拽期间只改内存字段（persist=false），这里统一落盘一次
+  if (ui.decoDragDirty) { ui.decoDragDirty = false; save(); }
   // 拎起落地：优先处理
   if (ui.lifted) { dropMushroom(); return; }
   if (dragged) return;
