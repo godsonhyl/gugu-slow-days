@@ -25,6 +25,11 @@ var CHALLENGES = {
   rest: '安静坐五分钟', msg: '给朋友发一句晚安', tidy: '收拾一小块地方',
   smile: '对着镜子笑一下'
 };
+var SIGNS = {
+  sun: '晴天签', cloud: '云朵签', tea: '热茶签', leaf: '落叶签', snail: '蜗牛签',
+  moon: '月光签', berry: '果子签', wind: '微风签', puddle: '水洼签', star: '星星签',
+  pinecone: '松果签', lamp: '路灯签'
+};
 
 function rr(x, y, w, h, r) {
   w = Math.max(0, w); h = Math.max(0, h);
@@ -93,11 +98,15 @@ function todayLine(today, day) {
     wishLine = ' · ♡ ' + WISHES[today.w] + (today.wl > 0 ? '（' + today.wl + ' 人点亮）' : '');
   }
   var titleLine = today.t ? ' · ✦ ' + String(today.t) : '';
+  var nameLine = today.nm ? ' · ' + String(today.nm) : '';
+  var wkLine = (today.wk || 0) > 0 ? ' · 本周 ' + today.wk + ' 步' : '';
+  var sgLine = '';
+  if (today.sg && SIGNS[today.sg]) sgLine = ' · ♠ ' + SIGNS[today.sg];
   if (today.a) return '答：' + String(today.a).slice(0, 12) + extra + titleLine + wishLine;
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
   var chName = today.ch && CHALLENGES[today.ch];
   var chLine = chName ? ' · 挑战 ' + chName : '';
-  return '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wishLine;
+  return nameLine + '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wkLine + sgLine + wishLine;
 }
 function isPoked(i) {
   var p = layout && layout.poked;
@@ -137,13 +146,14 @@ function drawBoard(list) {
     var row = list[i];
     var ry = top + i * rowH;
     if (ry + rowH - 6 > y + h - 8) break;
+    var dispName = (row.today && row.today.nm) ? String(row.today.nm) : (row.nickName || '小菇友');
     fillRR(x + 12, ry, w - 24, rowH - 6, 12, row.isMe ? '#FBEDE6' : '#FDF8F2', row.isMe ? '#EAD3C8' : '#F2E8DC', 1);
     fillRR(x + 20, ry + 8, 22, 22, 7, i === 0 ? '#F5D98B' : (i === 1 ? '#E4E8EE' : '#F4E3D8'));
     text('' + (i + 1), x + 31, ry + 19, 10.5, '#6B5647', 'center', 'bold');
     ctx.fillStyle = avatarColor(i);
     ctx.beginPath(); ctx.arc(x + 62, ry + 19, 14, 0, Math.PI * 2); ctx.fill();
-    text((row.nickName || '菇').slice(0, 1), x + 62, ry + 19, 11.5, '#FFFDF9', 'center', 'bold');
-    text(fitText(row.nickName || '小菇友', 140, 11.5), x + 84, ry + 14, 11.5, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
+    text(dispName.slice(0, 1), x + 62, ry + 19, 11.5, '#FFFDF9', 'center', 'bold');
+    text(fitText(dispName, 140, 11.5), x + 84, ry + 14, 11.5, '#4A3B32', 'left', row.isMe ? 'bold' : 'normal');
     text('收集 ' + row.score + ' 分', x + 84, ry + 31, 9, '#9A8574');
     if (row.isMe) {
       fillRR(x + w - 54, ry + 6, 38, 17, 8, '#F8E9E1');
@@ -193,11 +203,12 @@ function drawWall(list) {
   for (var r = 0; r < maxShow; r++) {
     var row = rows[r];
     var ry = top + r * (rowH + 6);
+    var dispName = (row.today && row.today.nm) ? String(row.today.nm) : (row.nickName || '小菇友');
     fillRR(x + 16, ry, w - 32, cardH, 12, row.isMe ? '#FBEDE6' : '#FDF8F2', row.isMe ? '#EAD3C8' : '#F2E8DC', 1);
-    ctx.fillStyle = avatarColor((row.nickName || '菇').charCodeAt(0) + r);
+    ctx.fillStyle = avatarColor((dispName || '菇').charCodeAt(0) + r);
     ctx.beginPath(); ctx.arc(x + 36, ry + cardH / 2, 11, 0, Math.PI * 2); ctx.fill();
-    text((row.nickName || '菇').slice(0, 1), x + 36, ry + cardH / 2, 10.5, '#FFFDF9', 'center', 'bold');
-    text(fitText(row.nickName || '小菇友', 96, 10), x + 54, ry + 14, 10, '#8B786B');
+    text(dispName.slice(0, 1), x + 36, ry + cardH / 2, 10.5, '#FFFDF9', 'center', 'bold');
+    text(fitText(dispName, 96, 10), x + 54, ry + 14, 10, '#8B786B');
     if (row.isMe) {
       fillRR(x + w - 50, ry + 7, 26, 14, 7, '#F8E9E1');
       text('我', x + w - 37, ry + 14, 8.5, '#B06D5F', 'center', 'bold');
