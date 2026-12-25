@@ -428,13 +428,6 @@ var RAISE_STAGES = [
   { at: 7,  name: '长伞',  line: '长出了小伞盖，开始摇摇晃晃地走路' },
   { at: 12, name: '开花',  line: '帽尖开出一朵小花，是两个人一起养大的呀' }
 ];
-var RAISE_CARE_LINES = [
-  '浇了一点水，土壤变得软软的',
-  '把它搬到窗边，晒了一小会儿太阳',
-  '给它讲了一个很短很温柔的故事',
-  '轻轻擦了擦伞盖上的灰尘',
-  '唱了一首跑调的小歌，它听得很认真'
-];
 
 // 慢递时间胶囊：选 7 / 30 / 100 天后开启
 var CAPSULE_DAYS = [7, 30, 100];
@@ -1259,14 +1252,6 @@ function markClaimedGift(gid) {
 }
 function relayStarter(day) {
   return RELAY_STARTERS[hashStr('relay|' + (day || todayKey())) % RELAY_STARTERS.length];
-}
-function daysUntil(dayKey) {
-  try {
-    var target = new Date(dayKey + 'T00:00:00').getTime();
-    var now = new Date();
-    var base = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return Math.round((target - base) / 86400000);
-  } catch (e) { return 0; }
 }
 function askText(title, placeholder, cb, defaultText) {
   if (!WX.showModal) {
@@ -2327,11 +2312,6 @@ function receiveComicNext(q) {
 }
 
 // ---------- 好友称号徽章 ----------
-function statSum(key) {
-  var s = state.dailyStats || {}, n = 0;
-  for (var k in s) n += (s[k] && s[k][key]) || 0;
-  return n;
-}
 function titleById(id) {
   for (var i = 0; i < TITLES.length; i++) if (TITLES[i].id === id) return TITLES[i];
   return null;
@@ -3404,12 +3384,16 @@ var state = {
   buzzOn: true,
   outfit: { prop: '', scarf: '', bow: '', extras: [] }
 };
+var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
   if (raw && typeof raw === 'object') {
     for (var k in state) if (raw[k] !== undefined) state[k] = raw[k];
   }
-} catch (e) {}
+} catch (e) {
+  console.error(e);
+  saveLoadedFresh = true; // 读取异常（损坏等）：归一化块照走，从默认值开始
+}
 if (!Array.isArray(state.owned)) state.owned = [];
 if (!Array.isArray(state.notes)) state.notes = [];
 if (!Array.isArray(state.photos)) state.photos = [];
@@ -4804,12 +4788,14 @@ function reportScore(force) {
         { key: 'guguToday', value: todayPayload() }
       ],
       success: function () {
-        if (ui && ui.panel === 'wall') requestWall(true);
-        else requestRank(true);
+        try {
+          if (ui && ui.panel === 'wall') requestWall(true);
+          else requestRank(true);
+        } catch (e) { console.error(e); }
       },
       fail: function () {}
     });
-  } catch (e) {}
+  } catch (e) { console.error(e); }
 }
 function dailyRefresh() {
   var td = todayKey();
@@ -4910,6 +4896,7 @@ function dailyRefresh() {
   }
 }
 dailyRefresh();
+if (saveLoadedFresh) setTimeout(function () { showToast('换了个新本子，重新慢慢记'); }, 0);
 
 // ---------- 界面状态 ----------
 var ui = {
@@ -4974,8 +4961,10 @@ var hotspots = [];
 
 function addHot(x, y, w, h, fn) { hotspots.push({ x: x, y: y, w: w, h: h, fn: fn }); }
 function showToast(msg) { ui.toast = msg; ui.toastTimer = 2.2; }
+var PARTICLE_MAX = 120; // 粒子上限：越热闹越稳，超出丢最旧的
 function burst(x, y, color, n) {
   for (var i = 0; i < (n || 10); i++) {
+    if (particles.length >= PARTICLE_MAX) particles.splice(0, (n || 10));
     var a = (Math.PI * 2 * i) / (n || 10) + Math.random() * 0.5;
     var sp = 35 + Math.random() * 70;
     particles.push({
@@ -6815,8 +6804,16 @@ function drawTermBook(y, t) {
   }
 }
 // ---------- 真实照片合影（它来我家做客） ----------
+var PHOTO_CACHE_MAX = 12; // 缓存上限：防长草大量合影内存涨，超出逐最旧
 var photoImageCache = {};
 var photoImageFailed = {};
+var photoCacheOrder = []; // FIFO 键序（插入顺序）
+function photoCacheTrim() {
+  while (photoCacheOrder.length > PHOTO_CACHE_MAX) {
+    var old = photoCacheOrder.shift();
+    if (old !== undefined) delete photoImageCache[old];
+  }
+}
 function loadPhotoImage(path, cb) {
   if (!path) { if (cb) cb(null); return; }
   var cached = photoImageCache[path];
@@ -6826,10 +6823,15 @@ function loadPhotoImage(path, cb) {
     var img = (typeof WX.createImage === 'function') ? WX.createImage()
       : (typeof Image === 'function' ? new Image() : null);
     if (!img) { photoImageFailed[path] = true; if (cb) cb(null); return; }
+    if (photoImageCache[path]) photoCacheOrder.splice(photoCacheOrder.indexOf(path), 1);
     photoImageCache[path] = img;
+    photoCacheOrder.push(path);
+    photoCacheTrim();
     img.onload = function () { img.complete = true; if (cb) cb(img); };
     img.onerror = function () {
       photoImageFailed[path] = true;
+      var ix = photoCacheOrder.indexOf(path);
+      if (ix >= 0) photoCacheOrder.splice(ix, 1);
       delete photoImageCache[path];
       if (cb) cb(null);
     };
@@ -9270,19 +9272,31 @@ function frame() {
     buzz('medium');
   }
 
-  ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);
-  ctx.translate(0, TOP);
-  hotspots = [];
-  if (ui.tab === 'home') drawHome(anim.t);
-  else if (ui.tab === 'blind') drawBlind(anim.t);
-  else if (ui.tab === 'notes') drawNotes(anim.t);
-  else drawAlbum(anim.t);
-  drawTabbar();
-  drawParticles(Math.min(dt, 0.05));
-  drawPanels(anim.t);
-  drawToast();
+  // 绘制段整体抗断：单帧出错不杀死循环（scheduleFrame 保证下一帧照常）。catch 用
+  // console.error 保留（screens 套件靠它计数真错误），toast 只提示一次。
+  try {
+    ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);
+    ctx.translate(0, TOP);
+    hotspots = [];
+    if (ui.tab === 'home') drawHome(anim.t);
+    else if (ui.tab === 'blind') drawBlind(anim.t);
+    else if (ui.tab === 'notes') drawNotes(anim.t);
+    else drawAlbum(anim.t);
+    drawTabbar();
+    drawParticles(Math.min(dt, 0.05));
+    drawPanels(anim.t);
+    drawToast();
+  } catch (e) {
+    console.error(e);
+    hotspots = [];
+    if (!frameErrTold) {
+      frameErrTold = true;
+      showToast('画笔打了个小趔趄，继续慢慢画');
+    }
+  }
   scheduleFrame(frame);
 }
+var frameErrTold = false;
 
 // ---------- 触控 ----------
 function hit(x, y) {
@@ -9296,7 +9310,6 @@ var touchStartY = 0;
 var touchLastY = 0;
 var touchLastX = 0;
 var touchStartX = 0;
-var touchStartTime = 0;
 var touchStartHot = null;
 var touchHoldTimer = null;
 var dragged = false;
