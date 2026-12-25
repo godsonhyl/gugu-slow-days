@@ -142,7 +142,7 @@
     'getOpenDataContext', 'setUserCloudStorage',
     'saveImageToPhotosAlbum', 'showShareImageMenu', 'scanCode',
     'chooseMedia', 'chooseImage', 'getFileSystemManager',
-    'vibrateShort', 'createWebAudioContext'
+    'vibrateShort', 'createWebAudioContext', 'requestSubscribeMessage'
   ];
   bridge.makeWX = function (native) {
     var o = {};

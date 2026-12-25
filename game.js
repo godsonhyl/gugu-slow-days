@@ -2491,6 +2491,7 @@ function sendNightCard() {
   doShare('night', { msg: msg, cap: state.active || 'blue', lid: newId('nt') });
   closeOtherPanels();
   showToast('晚安卡寄出去啦，愿朋友做个好梦');
+  requestComeback();
 }
 function receiveNightCard(q) {
   var msg = cleanText(qVal(q, 'msg'), 40) || pickOne(NIGHT_LINES);
@@ -2782,6 +2783,7 @@ function sealCapsule(withFriend) {
   if (withFriend) doShare('capsule', { msg: msg, open: open, lid: id, days: days, cap: state.active || 'blue' });
   closeOtherPanels();
   showToast('慢递信封好啦，' + open.slice(5).replace('-', '/') + ' 再拆开' + (withFriend ? '，也寄给了朋友' : ''));
+  requestComeback();
 }
 function receiveCapsule(q) {
   var msg = cleanText(qVal(q, 'msg'), 80) || '写给未来的你：愿你被温柔对待';
@@ -3402,6 +3404,8 @@ var state = {
   nyWish: null,
   sfxOn: true,
   buzzOn: true,
+  remindOn: true,
+  subAskDay: '',
   outfit: { prop: '', scarf: '', bow: '', extras: [] }
 };
 try {
@@ -3465,6 +3469,8 @@ if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
 if (typeof state.sfxOn !== 'boolean') state.sfxOn = true;
 if (typeof state.buzzOn !== 'boolean') state.buzzOn = true;
+if (typeof state.remindOn !== 'boolean') state.remindOn = true;
+if (typeof state.subAskDay !== 'string') state.subAskDay = '';
 if (!state.outfit || typeof state.outfit !== 'object') state.outfit = { prop: '', scarf: '', bow: '', extras: [] };
 if (typeof state.outfit.prop !== 'string') state.outfit.prop = '';
 if (typeof state.outfit.scarf !== 'string') state.outfit.scarf = '';
@@ -4695,6 +4701,8 @@ function saveImageToAlbum(filePath, okTip, onOk) {
 
 // ---------- 微信能力：激励视频（待开通流量主后替换真实 adUnitId） ----------
 var AD_UNIT_REWARDED = 'adunit-rewarded-placeholder';
+// 上线前替换为真实「一次性订阅消息」模板 ID（回来提醒：慢递到期 / 早安回信）
+var SUB_TEMPLATES = ['tmpl-capsule-due-placeholder', 'tmpl-morning-reply-placeholder'];
 var rewardedAd = null;
 var adPlaying = false;
 var adPendingReward = null;
@@ -4735,6 +4743,26 @@ function watchAdFor(rewardFn) {
   if (p && p.then) p.then(null, retry); else retry();
 }
 initRewardedAd();
+
+// ---------- 微信能力：回来提醒（订阅消息管线，模板 ID 待上线替换） ----------
+// 一天最多问一次（subAskDay 守卫，跨触发点共享）；API 缺失 / 壳模式 / 关闭时静默
+function requestComeback() {
+  if (!state || !state.remindOn) return;
+  if (IS_SHELL || !WX.requestSubscribeMessage) return;
+  var td = todayKey();
+  if (state.subAskDay === td) return;
+  try {
+    WX.requestSubscribeMessage({
+      tmplIds: SUB_TEMPLATES,
+      success: function () {
+        state.subAskDay = td;
+        save();
+        showToast('到时候叫你哦');
+      },
+      fail: function () {}
+    });
+  } catch (e) {}
+}
 
 // ---------- 微信能力：开放数据域好友榜 ----------
 var openCtx = null, sharedCanvas = null;
@@ -7076,7 +7104,7 @@ function drawSettingsRow(y, label, on, sub, fn) {
   addHot(40, y, 287, 52, fn);
 }
 function drawSettingsPanel(t) {
-  var cardH = 300;
+  var cardH = 352;
   var cardY = clamp(Math.round((H - cardH) / 2), 80, 160);
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
@@ -7091,9 +7119,15 @@ function drawSettingsPanel(t) {
     save();
     if (state.buzzOn) { playSfx('tap'); buzz('light'); }
   });
-  text('音效由极简振荡器现场合成，音量小、时值短；', 187, cardY + 206, 9.5, C.ink2, 'center');
-  text('关闭后互不影响的两个小开关。', 187, cardY + 224, 9.5, C.ink2, 'center');
-  drawButton(44, cardY + 244, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
+  drawSettingsRow(cardY + 184, '回来提醒', !!state.remindOn, '慢递到期/早安回信时叫你 · 可随时关', function () {
+    state.remindOn = !state.remindOn;
+    save();
+    if (state.remindOn) { playSfx('tap'); buzz('light'); requestComeback(); }
+    else showToast('好，不打扰啦');
+  });
+  text('音效由极简振荡器现场合成，音量小、时值短；', 187, cardY + 272, 9.5, C.ink2, 'center');
+  text('三个小开关互不影响。', 187, cardY + 290, 9.5, C.ink2, 'center');
+  drawButton(44, cardY + 306, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
 }
 // ---------- 衣帽间面板（tap-to-equip 换装）----------
