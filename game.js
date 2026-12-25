@@ -134,6 +134,42 @@ var LIFE_EVENTS = [
   { title: '今天的月亮很圆', line: '把它悄悄画进了今晚的梦里' }
 ];
 
+// ---------- 今日日记（它的一天 · 生活片段流） ----------
+// 对齐「AI 蘑菇」陪伴玩法：不打卡、不喂食，按当前时间逐条解锁它今天慢慢过完的小事。
+// 纯本地确定性生成，同一天同一时段大家看到的片段一致；不绑定菇币奖励。
+var DIARY_POOL = [
+  { title: '伸了个懒腰', line: '阳光刚爬上菌盖，它眯着眼又赖了一小会儿' },
+  { title: '泡一杯热可可', line: '窗边的风很轻，捧住杯子暖了暖手' },
+  { title: '出门数云朵', line: '沿着小路慢慢走，数到第七朵就忘了数到几' },
+  { title: '煮一锅浓汤', line: '在小灶台前咕嘟咕嘟，香气飘出了屋子' },
+  { title: '树林里捡松果', line: '钻进树荫，捡到一颗圆圆的小松果' },
+  { title: '坐在山坡看日落', line: '等天空一点点变成橘子色，风也慢下来' },
+  { title: '海边发发呆', line: '听海浪把一天的疲惫轻轻卷走' },
+  { title: '裹好小被子', line: '灯关掉了，开始做软软的梦' },
+  { title: '夹起一片银杏叶', line: '把黄灿灿的叶子压进便签本里收好' },
+  { title: '小松鼠来串门', line: '分了它半颗松果，它开心地转了三圈' },
+  { title: '躺下来看云', line: '看了很久很久，把时间看慢了一点' },
+  { title: '闻到咖啡香', line: '风带来街角的味道，决定今天走慢一点' },
+  { title: '遇见一只蜗牛', line: '比谁都不急，它也就跟着慢慢爬' },
+  { title: '雨停了', line: '地上留着小小的水洼，踩出两朵亮晶晶的花' },
+  { title: '口袋里的小石头', line: '圆圆的，摸着刚刚好，就留下来啦' },
+  { title: '晒到最软的光', line: '菌盖暖乎乎的，像盖了层小绒毯子' }
+];
+
+// 治愈单帧分享文案（P3「治愈一刻」复用），按日期确定性取用
+var CALM_LINES = [
+  '今天也慢慢来，不急着长大',
+  '泡一杯热的，把下午暖一暖',
+  '安安静静发会儿呆，也是认真生活',
+  '做点小点心，把日子烘得软软的',
+  '风很轻，云很慢，你也不用赶',
+  '晒到太阳的角落，最适合打个盹',
+  '把烦恼摊开，风会替你收走一点',
+  '慢慢走，好看的风景都在后面',
+  '今天的好心情，分你一半',
+  '什么都不做的一会儿，也很珍贵'
+];
+
 var BOND_LEVELS = [
   { min: 0,  name: '初见', word: '它还有点害羞，帽尖轻轻歪了歪' },
   { min: 8,  name: '熟悉', word: '开始记得你摸摸它的手感了' },
@@ -860,6 +896,29 @@ function randBy(seed) {
   return x - Math.floor(x);
 }
 function lifeEvent(seed) { return LIFE_EVENTS[seed % LIFE_EVENTS.length]; }
+// 今日日记：按 SLOTS 时段逐条生成它今天慢慢过完的小事，已发生的按当前小时解锁
+function diaryEntries(day) {
+  var d = day || todayKey();
+  var hr = new Date().getHours();
+  var out = [];
+  for (var i = 0; i < SLOTS.length; i++) {
+    var slot = SLOTS[i];
+    var seed = hashStr(d + '|diary|' + i);
+    var item = DIARY_POOL[seed % DIARY_POOL.length];
+    out.push({
+      idx: i, h: slot.h, name: slot.name, scene: slot.scene,
+      title: item.title, line: item.line,
+      done: hr >= slot.h
+    });
+  }
+  return out;
+}
+function diaryLatest() {
+  var es = diaryEntries(todayKey());
+  for (var i = es.length - 1; i >= 0; i--) if (es[i].done) return es[i];
+  return es[0];
+}
+function openDiaryPanel() { closeOtherPanels(); ui.diaryScroll = 0; ui.panel = 'diary'; }
 function bondInfo(n) {
   var out = BOND_LEVELS[0];
   for (var i = 0; i < BOND_LEVELS.length; i++) if (n >= BOND_LEVELS[i].min) out = BOND_LEVELS[i];
@@ -3140,6 +3199,8 @@ function shareTitle(kind, extra) {
   if (kind === 'postcard') return '寄给你一张 ' + cap.name + ' 的明信片，今天也要慢慢来';
   if (kind === 'relay') return '我在写一个小菇故事，来接一句吧';
   if (kind === 'thanks') return '谢谢你送的小菇，今天也被温柔到了';
+  if (kind === 'diary') return '看看 ' + cap.name + ' 今天慢慢过完的一天';
+  if (kind === 'calm') return cap.name + ' 的安静片刻，不赶时间也很好';
   if (kind === 'daily') return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
   return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
 }
@@ -3643,6 +3704,20 @@ function shareCardSpec(kind, extra) {
     spec.sub = kind === 'capsule' ? ('到 ' + capOpen.slice(0, 4) + ' 年 ' + capOpen.slice(5).replace('-', ' 月 ') + ' 日再拆开') : String(extra.msg || '写给未来的自己');
     spec.note = kind === 'capsule' ? '慢递信会在那一天提醒你' : '时间真的会回答很多事';
     spec.caps = single(activeId, { mood: 'happy', prop: 'mail' });
+  } else if (kind === 'diary') {
+    var dl = diaryLatest();
+    spec.scene = dl.scene;
+    spec.tag = '它的日记';
+    spec.title = active.name + ' 慢慢过完的一天';
+    spec.sub = dl.title + ' · ' + dl.line;
+    spec.note = '点开看看它今天做了哪些小事';
+  } else if (kind === 'calm') {
+    var calmIdx = hashStr('calm|' + todayKey() + '|' + activeId) % CALM_LINES.length;
+    spec.scene = hashStr('calmscene|' + todayKey()) % 2 ? 'coffee' : 'meadow';
+    spec.tag = '治愈一刻';
+    spec.title = active.name + ' 的安静片刻';
+    spec.sub = CALM_LINES[calmIdx];
+    spec.note = '不赶时间，也很好';
   } else if (kind === 'challenge') {
     var ch = challengeById(extra.ch) || todayChallenge();
     spec.tag = '今日挑战';
@@ -4305,6 +4380,7 @@ var ui = {
   shareScroll: 0,
   matesScroll: 0,
   shopScroll: 0,
+  diaryScroll: 0,
   nyWishMsg: ''
 };
 var particles = [];
@@ -5024,7 +5100,9 @@ function drawHome(t) {
   var ty = cardY + cardH + 12;
   fillRR(16, ty, 343, 122, 18, C.paper, C.line, 1);
   text('今日时光轴', 30, ty + 20, 12, C.ink, 'left', 'bold');
-  text('点一点，回看它的一天', 345, ty + 20, 10, C.ink2, 'right');
+  fillRR(250, ty + 10, 95, 20, 10, 'rgba(255,253,249,0.92)');
+  text('✎ 它的日记', 297, ty + 20, 10, '#7A6353', 'center', 'bold');
+  addHot(250, ty + 10, 95, 20, function () { openDiaryPanel(); });
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(38, ty + 62); ctx.lineTo(337, ty + 62); ctx.stroke();
   for (var i = 0; i < SLOTS.length; i++) {
@@ -5670,6 +5748,111 @@ function drawTermBook(y, t) {
     });
   }
 }
+// ---------- 真实照片合影（它来我家做客） ----------
+var photoImageCache = {};
+var photoImageFailed = {};
+function loadPhotoImage(path, cb) {
+  if (!path) { if (cb) cb(null); return; }
+  var cached = photoImageCache[path];
+  if (cached && cached.complete) { if (cb) cb(cached); return; }
+  if (cached || photoImageFailed[path]) { if (cb) cb(null); return; }
+  try {
+    var img = (typeof WX.createImage === 'function') ? WX.createImage()
+      : (typeof Image === 'function' ? new Image() : null);
+    if (!img) { photoImageFailed[path] = true; if (cb) cb(null); return; }
+    photoImageCache[path] = img;
+    img.onload = function () { img.complete = true; if (cb) cb(img); };
+    img.onerror = function () {
+      photoImageFailed[path] = true;
+      delete photoImageCache[path];
+      if (cb) cb(null);
+    };
+    img.src = path;
+  } catch (e) { photoImageFailed[path] = true; if (cb) cb(null); }
+}
+function photoImageReady(path) {
+  var im = photoImageCache[path];
+  return !!(im && im.complete);
+}
+// 照片背景 cover 填充并按相框圆角裁切；图片未就绪时懒加载，不可用时降级画预设场景
+function drawPhotoBg(x, y, w, h, photo, t) {
+  if (photo && photo.bg) {
+    if (!photoImageReady(photo.bg)) loadPhotoImage(photo.bg, function () {});
+    if (photoImageReady(photo.bg)) {
+      var im = photoImageCache[photo.bg];
+      var sw = im.width || im.naturalWidth, sh = im.height || im.naturalHeight;
+      if (sw && sh) {
+        var scale = Math.max(w / sw, h / sh);
+        var dw = sw * scale, dh = sh * scale;
+        ctx.save();
+        rr(x, y, w, h, 8);
+        ctx.clip();
+        ctx.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+        ctx.restore();
+        return;
+      }
+    }
+  }
+  drawScene(x, y, w, h, (photo && photo.spot) || 'meadow', t);
+}
+function pickLocalPhoto(cb) {
+  var fail = function () { showToast('没能打开相册，先在真机试试吧'); };
+  if (WX.chooseMedia) {
+    WX.chooseMedia({
+      count: 1, mediaType: ['image'], sourceType: ['album'],
+      success: function (res) {
+        var f = res && res.tempFiles && res.tempFiles[0] ? res.tempFiles[0].tempFilePath : '';
+        if (f) cb(f); else showToast('没有选到照片');
+      }, fail: fail
+    });
+    return;
+  }
+  if (WX.chooseImage) {
+    WX.chooseImage({
+      count: 1, sourceType: ['album'],
+      success: function (res) {
+        var f = res && res.tempFilePaths && res.tempFilePaths[0] ? res.tempFilePaths[0] : '';
+        if (f) cb(f); else showToast('没有选到照片');
+      }, fail: fail
+    });
+    return;
+  }
+  showToast('当前环境暂不支持从相册选图');
+}
+function persistPhotoFile(path, cb) {
+  try {
+    var fs = WX.getFileSystemManager ? WX.getFileSystemManager() : null;
+    if (fs) {
+      if (typeof fs.saveFileSync === 'function') {
+        var saved = fs.saveFileSync(path);
+        if (saved) { cb(saved); return; }
+      }
+      if (typeof fs.copyFileSync === 'function') {
+        var dir = (WX.env && WX.env.USER_DATA_PATH) || '';
+        if (dir) {
+          var target = dir + '/gugu_photo_' + Date.now() + '.jpg';
+          fs.copyFileSync(path, target);
+          cb(target);
+          return;
+        }
+      }
+    }
+  } catch (e) {}
+  cb(path);
+}
+function saveGuestPhoto(path) {
+  var cap = capById(state.active || 'blue');
+  persistPhotoFile(path, function (stored) {
+    var finalPath = stored || path;
+    loadPhotoImage(finalPath, function () {});
+    state.photos.unshift({ bg: finalPath, spot: '', spotName: '我家', cap: cap.id, day: todayKey() });
+    bumpStat('photos');
+    if (state.photos.length > 18) state.photos.pop();
+    save();
+    showToast('咔嚓！它来你家做客啦，合影收进相册');
+  });
+}
+
 function drawPhotoBook(y, t) {
   fillRR(16, y, 343, H - navH - y - 14, 18, C.paper, C.line, 1);
   text('带它走进你的世界，拍一张合影', 30, y + 22, 11, C.ink2);
@@ -5679,7 +5862,7 @@ function drawPhotoBook(y, t) {
   drawMushroom(107, pv + 64, 0.5, capById(state.active || 'blue'), t);
   text(spot.name, 205, pv + 22, 13, C.ink, 'left', 'bold');
   text('可能拾到：' + spot.unlock, 205, pv + 46, 10.5, C.ink2);
-  drawButton(205, pv + 62, 136, 34, '拍一张合影', C.pink, '#FFFFFF', 12, function () {
+  drawButton(205, pv + 58, 136, 30, '拍场景合影', C.pink, '#FFFFFF', 12, function () {
     var cap = capById(state.active || 'blue');
     state.photos.unshift({ spot: spot.id, spotName: spot.name, cap: cap.id, day: todayKey() });
     bumpStat('photos');
@@ -5690,7 +5873,10 @@ function drawPhotoBook(y, t) {
     } else showToast('咔嚓！合影收进相册啦');
     save();
   });
-  var navY = pv + 108;
+  drawButton(205, pv + 94, 136, 30, '✦ 相册带它来', '#EAF1E5', '#597A5C', 11, function () {
+    pickLocalPhoto(function (path) { saveGuestPhoto(path); });
+  });
+  var navY = pv + 134;
   text('‹', 38, navY + 12, 18, C.ink2, 'center');
   text('›', 338, navY + 12, 18, C.ink2, 'center');
   drawButton(66, navY, 243, 24, spot.name + ' · 换一个场景', '#F3EAE0', C.ink, 10.5, function () {
@@ -5706,7 +5892,7 @@ function drawPhotoBook(y, t) {
     var px = 30 + i * 110;
     if (gy + 74 > H - navH - 8) break;
     fillRR(px - 3, gy - 3, 106, 70, 8, '#FFFDF9', '#EADCC8', 1);
-    drawScene(px, gy, 100, 62, p.spot, t);
+    drawPhotoBg(px, gy, 100, 62, p, t);
     drawMushroom(px + 50, gy + 40, 0.28, capById(p.cap), t);
     fillRR(px + 4, gy + 48, 92, 12, 5, 'rgba(255,253,249,0.78)');
     text(p.day.slice(5).replace('-', '.') + ' · ' + p.spotName, px + 50, gy + 54, 8, C.ink, 'center');
@@ -5730,6 +5916,8 @@ function drawShareSheet(t) {
     { label: '今日事件', icon: '事', fn: function () { closeOtherPanels(); doShare('event', { e: todayEventIdx() }); } },
     { label: '节气限定', icon: '节', fn: function () { openTermCard(); } },
     { label: '表情包', icon: '图', fn: function () { shareSticker(); } },
+    { label: '它的日记', icon: '记', fn: function () { openDiaryPanel(); } },
+    { label: '治愈一刻', icon: '愈', fn: function () { closeOtherPanels(); doShare('calm'); } },
     { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
     { label: '发朋友圈', icon: '圈', fn: function () { openMomentPanel(); } },
     { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
@@ -5801,6 +5989,48 @@ function drawShareSheet(t) {
   }
   drawButton(194, fy, 137, 28, '关闭', '#EFE4D6', C.ink, 11, function () { ui.shareScroll = 0; closeOtherPanels(); });
 }
+// ---------- 今日日记面板 ----------
+function drawDiaryPanel(t) {
+  var entries = diaryEntries(todayKey());
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('它的今天 · 日记', '不用打扰，它自己慢慢过完这一天', cardY + 28);
+  var top = cardY + 64;
+  var viewH = cardH - 64 - 100;
+  var rowH = 62, contentH = entries.length * rowH;
+  ui.diaryScroll = clamp(ui.diaryScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    var ry = top + i * rowH - ui.diaryScroll;
+    if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
+    fillRR(40, ry, 287, rowH - 6, 12, e.done ? '#FBF4E8' : '#F3EEE6', '#EFE3C6', 1);
+    // 时段圆点
+    ctx.fillStyle = e.done ? C.pink : '#D9CDBF';
+    ctx.beginPath(); ctx.arc(62, ry + (rowH - 6) / 2, 7, 0, Math.PI * 2); ctx.fill();
+    text(pad2(e.h) + ':00', 62, ry + (rowH - 6) / 2 + 16, 8.5, e.done ? C.ink2 : '#B9AC9E', 'center');
+    var titleCol = e.done ? C.ink : '#B9AC9E';
+    var lineCol = e.done ? C.ink2 : '#C6BBAE';
+    text(fitText(e.title, 196, 11), 86, ry + 18, 11, titleCol, 'left', 'bold');
+    if (e.done) {
+      drawTextLines(e.line, 86, ry + 36, 196, 9, lineCol, 12, 'left');
+    } else {
+      text('还没发生，等它慢慢过', 86, ry + 38, 9, lineCol, 'left');
+    }
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.diaryScroll = clamp(ui.diaryScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  drawButton(44, cardY + cardH - 54, 138, 30, '✦ 晒今天的日记', '#F8E9E1', '#B06D5F', 11, function () { doShare('diary'); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
 function drawMilestonePanel(t) {
   if (!ui.milestone) { closeOtherPanels(); return; }
   var m = ui.milestone;
@@ -7566,6 +7796,7 @@ function drawPanels(t) {
   else if (ui.panel === 'nyCountdown') drawNyCountdownPanel(t);
   else if (ui.panel === 'nyWish') drawNyWishPanel(t);
   else if (ui.panel === 'qrcard') drawQrCardPanel(t);
+  else if (ui.panel === 'diary') drawDiaryPanel(t);
   else closeOtherPanels();
 }
 
@@ -7733,6 +7964,14 @@ function friendSceneHint(scene, capId, q) {
   if (scene === 'nyBless') {
     var nybm = cleanText(qVal(q, 'msg'), 24) || pickOne(NY_BLESS_LINES);
     return { kind: 'note', cap: cap.id, title: '朋友捞到你的新年愿望啦\n「' + nybm + '」' };
+  }
+  if (scene === 'diary') {
+    var dly = diaryLatest();
+    return { kind: 'note', cap: cap.id, title: '朋友分享了 ' + cap.name + ' 今天的日记\n「' + dly.title + '」· 在首页「✎ 它的日记」看看你的' };
+  }
+  if (scene === 'calm') {
+    var clm = CALM_LINES[hashStr('calm|' + todayKey() + '|' + cap.id) % CALM_LINES.length];
+    return { kind: 'note', cap: cap.id, title: '朋友送来一刻安静时光\n「' + clm + '」' };
   }
   if (scene === 'daily') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 正在过慢日子\n来看看你的小菇吧' };
   return null;

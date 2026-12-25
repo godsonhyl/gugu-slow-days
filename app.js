@@ -140,7 +140,8 @@
     'getSystemInfoSync', 'getStorageSync', 'setStorageSync', 'showModal', 'showToast',
     'showShareMenu', 'createRewardedVideoAd', 'getLaunchOptionsSync', 'onShow',
     'getOpenDataContext', 'setUserCloudStorage',
-    'saveImageToPhotosAlbum', 'showShareImageMenu', 'scanCode'
+    'saveImageToPhotosAlbum', 'showShareImageMenu', 'scanCode',
+    'chooseMedia', 'chooseImage', 'getFileSystemManager'
   ];
   bridge.makeWX = function (native) {
     var o = {};
@@ -154,6 +155,12 @@
       if (!bridge.canvas) bridge.canvas = makeCanvasProxy();
       return bridge.canvas;
     };
+    o.createImage = function () {
+      if (bridge.realCanvas && typeof bridge.realCanvas.createImage === 'function') return bridge.realCanvas.createImage();
+      if (typeof native.createImage === 'function') return native.createImage();
+      return null;
+    };
+    if (native.env) o.env = native.env;
     o.onTouchStart = function (fn) { bridge.touch.start.push(fn); };
     o.onTouchMove = function (fn) { bridge.touch.move.push(fn); };
     o.onTouchEnd = function (fn) { bridge.touch.end.push(fn); };
