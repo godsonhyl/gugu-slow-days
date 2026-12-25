@@ -518,6 +518,123 @@ function buyDeco(id) {
 }
 function openShopPanel() { closeOtherPanels(); ui.shopScroll = 0; ui.panel = 'shop'; }
 
+// ---------- 跨年限定（12/26 ~ 1/3 时间窗口）----------
+// 跨年倒计时：每天一句确定性寄语（12-26 ~ 01-01）
+var NY_COUNTDOWN = [
+  { md: '12-26', name: '离新年还有 5 天', line: '把今年的小愿望，慢慢攒到最后一周' },
+  { md: '12-27', name: '离新年还有 4 天', line: '日历又薄了几页，慢日子走得很稳' },
+  { md: '12-28', name: '离新年还有 3 天', line: '今天的风有年终的味道，软软的' },
+  { md: '12-29', name: '离新年还有 2 天', line: '再慢慢过两天，就是新的一年啦' },
+  { md: '12-30', name: '明天就是除夕夜', line: '把今年没说完的话，慢慢说给今晚听' },
+  { md: '12-31', name: '跨年夜', line: '这一年慢慢走完啦，谢谢你陪小菇到最后' },
+  { md: '01-01', name: '元旦', line: '新的一年，也慢慢来' }
+];
+// 新年愿望瓶：12-26 ~ 01-03 期间可写一句新年心愿，分享给朋友捞一捞
+var NY_WISH_LINES = [
+  '新的一年，想多陪陪小菇',
+  '愿来年的风都很软',
+  '把更多的慢日子收进口袋',
+  '好好吃饭，好好发呆',
+  '认识新的菇友，慢慢熟悉',
+  '攒齐一整年的节气印记'
+];
+var NY_BLESS_LINES = [
+  '新的一年也会慢慢好起来的',
+  '愿你的菇窝暖暖的',
+  '捞到了，把这份心意收下吧',
+  '慢慢走，新年也会很温柔',
+  '把今年的好心情带去明年'
+];
+// 判断今天是否在跨年窗口内（12-26 ~ 01-03）
+function nyWindow() {
+  var md = todayKey().slice(5);
+  var m = parseInt(md.slice(0, 2), 10), d = parseInt(md.slice(3, 5), 10);
+  // 12-26 ~ 12-31 或 01-01 ~ 01-03
+  if (m === 12 && d >= 26) return true;
+  if (m === 1 && d <= 3) return true;
+  return false;
+}
+function nyCountdownOf(md) {
+  if (!md) return null;
+  for (var i = 0; i < NY_COUNTDOWN.length; i++) if (NY_COUNTDOWN[i].md === String(md).slice(-5)) return NY_COUNTDOWN[i];
+  return null;
+}
+function nyCountdown(day) {
+  var md = (day || todayKey()).slice(5);
+  for (var i = 0; i < NY_COUNTDOWN.length; i++) if (NY_COUNTDOWN[i].md === md) return NY_COUNTDOWN[i];
+  return null;
+}
+function nyWishOf() {
+  return NY_WISH_LINES[hashStr('nywish|' + todayKey()) % NY_WISH_LINES.length];
+}
+function currentNyWish() {
+  if (!state.nyWish || typeof state.nyWish !== 'object') return null;
+  if (!nyWindow()) return null;
+  return state.nyWish;
+}
+function openNyCountdownPanel() {
+  if (!nyCountdown()) { showToast('跨年活动还没开始哦，12 月 26 日见'); return; }
+  closeOtherPanels();
+  ui.panel = 'nyCountdown';
+}
+function openNyWishPanel() {
+  if (!nyWindow()) { showToast('新年愿望瓶 12 月 26 日开放哦'); return; }
+  closeOtherPanels();
+  ui.nyWishMsg = '';
+  ui.panel = 'nyWish';
+}
+function sendNyWish() {
+  if (!nyWindow()) { showToast('新年愿望瓶已结束啦'); return; }
+  var msg = cleanText(ui.nyWishMsg, 24) || nyWishOf();
+  if (!state.nyWish || state.nyWish.d !== todayKey()) state.nyWish = { d: todayKey(), msg: msg, picks: 0 };
+  else state.nyWish.msg = msg;
+  save();
+  doShare('nyWish', { msg: msg, wid: newId('ny'), cap: state.active || 'blue' });
+  closeOtherPanels();
+  showToast('新年愿望瓶寄出去啦，等朋友来捞一捞');
+}
+function receiveNyWish(q) {
+  if (!nyWindow()) { showToast('这份新年愿望来晚啦'); return; }
+  var msg = cleanText(qVal(q, 'msg'), 24) || nyWishOf();
+  var cap = capById(qVal(q, 'cap'));
+  var wid = qVal(q, 'wid') || ('ny_' + msg);
+  var picked = hasClaimedGift('nyPick:' + wid);
+  closeOtherPanels();
+  ui.incoming = { kind: 'nyWish', cap: cap.id, msg: msg, wid: wid, picked: picked };
+  ui.tab = 'home';
+  ui.panel = 'incoming';
+  showToast(cap.name + ' 的主人寄来一个新年愿望瓶');
+}
+function pickNyBottle() {
+  var inc = ui.incoming;
+  if (!inc || inc.kind !== 'nyWish') return;
+  if (inc.picked) { showToast('你已经帮 TA 捞过这个愿望啦'); return; }
+  markClaimedGift('nyPick:' + inc.wid);
+  inc.picked = true;
+  // 寄回一句新年祝福
+  var bless = pickOne(NY_BLESS_LINES, hashStr('nybless|' + inc.wid + '|' + todayKey()));
+  doShare('nyBless', { msg: bless, wid: inc.wid, cap: state.active || 'blue' });
+  burst(187, 240, '#F5D98B', 12);
+  showToast('捞到啦 · 把一句新年祝福寄回去');
+}
+function receiveNyBless(q) {
+  if (!nyWindow()) { showToast('这份新年祝福来晚啦'); return; }
+  var msg = cleanText(qVal(q, 'msg'), 24) || pickOne(NY_BLESS_LINES);
+  var cap = capById(qVal(q, 'cap'));
+  var wid = qVal(q, 'wid') || ('nyb_' + msg);
+  var isNew = !hasClaimedGift('nyBless:' + wid);
+  if (isNew) markClaimedGift('nyBless:' + wid);
+  if (isNew && state.nyWish && state.nyWish.d === todayKey()) {
+    state.nyWish.picks = (state.nyWish.picks || 0) + 1;
+    save();
+  }
+  closeOtherPanels();
+  ui.incoming = { kind: 'nyBless', cap: cap.id, msg: msg, isNew: isNew };
+  ui.tab = 'home';
+  ui.panel = 'incoming';
+  showToast(isNew ? cap.name + ' 的主人帮你捞到了愿望' : '这份祝福已经收过啦');
+}
+
 // 画已摆放的物件（叠在场景上；w/h 用于小图时缩放）
 function drawDecoLayer(x, y, w, h, t) {
   var list = placedDecos();
@@ -2681,6 +2798,16 @@ function checkMilestones() {
       cap: scap.id, shareKind: 'milestone', shareExtra: { n: hitS }
     });
   }
+  // 跨年倒计时卡：窗口内每天首次打开弹出
+  var nycd2 = nyCountdown();
+  if (nycd2 && tipOnce('nyCountdown:' + todayKey())) {
+    var nycap = capById(state.active || 'blue');
+    milestoneQueue.push({
+      title: nycd2.name,
+      line: nycd2.line,
+      cap: nycap.id, shareKind: 'nyCountdown', shareExtra: { ny: nycd2.md }
+    });
+  }
 }
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 function capById(id) {
@@ -2796,7 +2923,8 @@ var state = {
   uname: '',
   mates: {},
   decoOwned: [],
-  deco: []
+  deco: [],
+  nyWish: null
 };
 try {
   var raw = WX.getStorageSync(SAVE_KEY);
@@ -2850,6 +2978,7 @@ if (!state.mates || typeof state.mates !== 'object') state.mates = {};
 if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
 else state.decoOwned = state.decoOwned.filter(function (id) { return typeof id === 'string' && id; });
 if (!Array.isArray(state.deco)) state.deco = [];
+if (!state.nyWish || typeof state.nyWish !== 'object') state.nyWish = null;
 if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
 function save() {
@@ -2928,6 +3057,12 @@ function shareTitle(kind, extra) {
   if (kind === 'month') return '我的 ' + String(extra.m || '').slice(5).replace('-', ' ') + ' 月慢日子手账';
   if (kind === 'year') return '我的 ' + (extra.y || new Date().getFullYear()) + ' 年慢日子报告，慢慢走过这一年';
   if (kind === 'sign') return '今日一签「' + (signById(extra.sg) ? signById(extra.sg).t : signOf().t) + '」：' + (signById(extra.sg) ? signById(extra.sg).n : signOf().n);
+  if (kind === 'nyCountdown') {
+    var nyc = nyCountdownOf(extra.ny);
+    return nyc ? (nyc.md === '01-01' ? '新年第一天，「小菇的慢日子」也开工啦' : nyc.name + '：' + nyc.line) : '一张来自一年的尾巴的跨年卡';
+  }
+  if (kind === 'nyWish') return '我的新年愿望：「' + String(extra.msg || '新的一年，也慢慢来').slice(0, 24) + '」来捞一捞吧';
+  if (kind === 'nyBless') return '捞到你的新年愿望啦：' + String(extra.msg || '新的一年也会慢慢好起来的').slice(0, 24);
   if (kind === 'moment') {
     var mcapId = isValidCap(extra.cap) ? extra.cap : (state.active || 'blue');
     var mcap = capById(mcapId);
@@ -3294,7 +3429,7 @@ function drawQR(x, y, size, text, color) {
   return true;
 }
 // 二维码内的紧凑分享口令：GUGU1:scene=...&cap=...&d=...（总量控制在 96 字节内，二维码最多 version 5，保证小尺寸可扫）
-var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm'];
+var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm'];
 var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1 };
 function qrShareQuery(kind, extra, fullQuery) {
   extra = extra || {};
@@ -3625,6 +3760,30 @@ function shareCardSpec(kind, extra) {
     spec.sub = sgd.n;
     spec.note = sgd.g;
     spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+  } else if (kind === 'nyCountdown') {
+    var nycd = nyCountdownOf(extra.ny) || nyCountdown();
+    spec.scene = nycd && nycd.md === '01-01' ? 'meadow' : 'night';
+    spec.tag = nycd ? (nycd.md === '01-01' ? '新年快乐' : (nycd.md === '12-31' ? '跨年夜' : '跨年倒计时')) : '跨年倒计时';
+    spec.title = nycd ? nycd.name : '跨年倒计时';
+    spec.sub = nycd ? nycd.line : '这一年慢慢走完啦';
+    spec.note = '新的一年，也要一起慢慢过';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: nycd && nycd.md === '01-01' ? 'star' : 'blanket' }));
+  } else if (kind === 'nyWish') {
+    spec.scene = 'seaside';
+    spec.tag = '新年愿望瓶';
+    spec.title = '一个新年愿望，装在瓶子里';
+    spec.sub = '「' + String(extra.msg || '新的一年，也慢慢来').slice(0, 24) + '」';
+    spec.note = '点开「捞一捞」，寄回一句新年祝福';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'note' }));
+    spec.heart = true;
+  } else if (kind === 'nyBless') {
+    spec.scene = 'seaside';
+    spec.tag = '捞到愿望啦';
+    spec.title = '捞到了你的新年愿望';
+    spec.sub = '「' + String(extra.msg || '新的一年也会慢慢好起来的').slice(0, 24) + '」';
+    spec.note = '把这份心意收下吧';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy', prop: 'star' }));
+    spec.heart = true;
   } else if (kind === 'relay') {
     var rlines = parseLines(extra.lines);
     spec.tag = '故事接龙';
@@ -3997,6 +4156,8 @@ function dailyRefresh() {
     if (state.coop && state.coop.wk !== weekKey()) state.coop = null;
     if (state.sunset && state.sunset.d !== td) state.sunset = null;
     if (state.lucky && state.lucky.d !== td) state.lucky = null;
+    // 跨年愿望瓶只在窗口内有效
+    if (state.nyWish && !nyWindow()) state.nyWish = null;
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
     if (!state.dayMarks[td]) state.dayMarks[td] = { c: state.active || 'blue', e: todayEventIdx() };
     var markKeys = [];
@@ -4010,7 +4171,7 @@ function dailyRefresh() {
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
       for (var tk in state.tips) {
-        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
     // 补上昨天及更早未及回复的便签
@@ -4097,7 +4258,8 @@ var ui = {
   raiseIncoming: null,
   shareScroll: 0,
   matesScroll: 0,
-  shopScroll: 0
+  shopScroll: 0,
+  nyWishMsg: ''
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -4740,6 +4902,14 @@ function drawHome(t) {
   if (tm) {
     fillRR(152, cardY + 42, 203, 20, 10, 'rgba(255,253,249,0.92)');
     text(fitText('❋ ' + tm.name + ' · ' + tm.line, 190, 9.5), 162, cardY + 52, 9.5, '#7A6353');
+  }
+  // 跨年倒计时徽章（窗口期内每天显示，点击打开倒计时卡）
+  var ny = nyCountdown();
+  if (ny) {
+    var nyX = tm ? 28 : 152;
+    fillRR(nyX, cardY + 42, tm ? 120 : 203, 20, 10, 'rgba(255,253,249,0.92)');
+    text(fitText('✦ ' + ny.name, nyX === 28 ? 108 : 188, 9.5), nyX + 6, cardY + 52, 9.5, '#B06D5F', 'left', 'bold');
+    addHot(nyX, cardY + 42, tm ? 122 : 205, 22, function () { openNyCountdownPanel(); });
   }
 
   var mx = 187;
@@ -5524,6 +5694,8 @@ function drawShareSheet(t) {
     { label: '菇友档案', icon: '友', fn: function () { openMatesPanel(); } },
     { label: '每日一签', icon: '签', fn: function () { openSignPanel(); } },
     { label: '菇窝装修', icon: '装', fn: function () { openShopPanel(); } },
+    { label: '跨年倒计时', icon: '年', fn: function () { openNyCountdownPanel(); } },
+    { label: '新年愿望瓶', icon: '瓶', fn: function () { openNyWishPanel(); } },
     { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
   ];
   var gridTop = y0 + 60;
@@ -6242,13 +6414,73 @@ function drawShopPanel(t) {
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
+function drawNyCountdownPanel(t) {
+  var ny = nyCountdown();
+  if (!ny) { closeOtherPanels(); return; }
+  var isEve = ny.md === '12-31';
+  var isDay = ny.md === '01-01';
+  var cardH = isEve ? 430 : 380;
+  var cardY = clamp(Math.round((H - cardH) / 2), 90, 130);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle(isDay ? '新年第一天' : '跨年倒计时', ny.md.replace('-', '/') + ' · 跨年限定', cardY + 28);
+  drawScene(46, cardY + 58, 283, 140, isDay ? 'meadow' : 'night', t);
+  var cap = capById(state.active || 'blue');
+  drawMushroom(187, cardY + 158, 0.6, cap, t, wearOpts({ mood: isDay ? 'happy' : 'calm', prop: isDay ? 'star' : 'blanket' }));
+  text('✦ ' + ny.name, 187, cardY + 212, 14, C.ink, 'center', 'bold');
+  drawTextLines(ny.line, 187, cardY + 240, 270, 11, C.ink2, 16, 'center');
+  if (isEve) {
+    // 跨年夜：许一个新年愿望
+    var w = currentNyWish();
+    fillRR(48, cardY + 264, 279, 36, 12, '#FFF9E7', '#EFE3C6', 1);
+    text(fitText(w ? ('瓶中信：' + w.msg) : '今晚可以许一个新年愿望', 255, 10.5), 187, cardY + 282, 10.5, w ? C.ink : C.ink2, 'center', w ? 'bold' : 'normal');
+    drawButton(44, cardY + 312, 138, 32, '✦ 许个新年愿', C.pink, '#FFFFFF', 11, function () { openNyWishPanel(); });
+    drawButton(194, cardY + 312, 137, 32, '寄张跨年卡', '#EAF1E5', '#597A5C', 11, function () { doShare('nyCountdown', { ny: ny.md, cap: state.active || 'blue' }); });
+  } else if (isDay) {
+    // 元旦：新的一年第一天，寄一张新年卡
+    drawButton(44, cardY + 264, 271, 34, '✦ 寄张新年卡', C.pink, '#FFFFFF', 12, function () { doShare('nyCountdown', { ny: ny.md, cap: state.active || 'blue' }); });
+    text('新的一年，也要记得慢慢来呀', 187, cardY + 316, 10, C.ink2, 'center');
+  } else {
+    drawButton(44, cardY + 264, 138, 32, '✦ 新年愿望瓶', '#F8E9E1', '#B06D5F', 11, function () { openNyWishPanel(); });
+    drawButton(194, cardY + 264, 137, 32, '寄张跨年卡', '#EAF1E5', '#597A5C', 11, function () { doShare('nyCountdown', { ny: ny.md, cap: state.active || 'blue' }); });
+  }
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
+function drawNyWishPanel(t) {
+  if (!nyWindow()) { closeOtherPanels(); return; }
+  var cardH = 396;
+  var cardY = clamp(Math.round((H - cardH) / 2), 96, 130);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  var cur = currentNyWish();
+  drawOverlayTitle('新年愿望瓶', cur ? ('今天的愿望 · 已被捞 ' + (cur.picks || 0) + ' 次') : '写一句新年愿望装进瓶子里', cardY + 28);
+  drawScene(46, cardY + 58, 283, 118, 'seaside', t);
+  drawMushroom(187, cardY + 140, 0.5, capById(state.active || 'blue'), t, wearOpts({ mood: 'happy', prop: 'note' }));
+  fillRR(48, cardY + 188, 279, 40, 12, '#F3F0FA', '#DDD7EE', 1);
+  var msg = cleanText(ui.nyWishMsg, 24) || nyWishOf();
+  text(fitText('「' + msg + '」', 255, 11), 187, cardY + 208, 11, '#5E567F', 'center', 'bold');
+  drawButton(44, cardY + 240, 138, 32, '换一句', '#EFE4D6', C.ink, 11, function () {
+    var i = 0;
+    for (var k = 0; k < NY_WISH_LINES.length; k++) if (NY_WISH_LINES[k] === ui.nyWishMsg) i = k;
+    do { i = (i + 1) % NY_WISH_LINES.length; } while (NY_WISH_LINES[i] === ui.nyWishMsg && NY_WISH_LINES.length > 1);
+    ui.nyWishMsg = NY_WISH_LINES[i];
+  });
+  drawButton(194, cardY + 240, 137, 32, '自己写一句', '#EFE4D6', C.ink, 11, function () {
+    askText('新年愿望瓶', '写一句给新年的愿望', function (text) {
+      ui.nyWishMsg = cleanText(text, 24);
+    }, ui.nyWishMsg);
+  });
+  drawButton(44, cardY + 284, 287, 34, '✦ 寄给朋友捞一捞', C.pink, '#FFFFFF', 12, function () { sendNyWish(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
 function drawNightPanel(t) {
   var cardH = 336;
   var cardY = clamp(Math.round((H - cardH) / 2), 110, 140);
   drawDim(0.36);
   drawCardBox(28, cardY, 319, cardH);
-  drawOverlayTitle('晚安卡', '睡前给朋友留一句晚安，明早收到早安回信', cardY + 28);
-  drawScene(54, cardY + 58, 267, 104, 'night', t);
+  drawOverlayTitle('晚安卡', '睡前给朋友留一句晚安，明早收到早安回信', cardY + 28);  drawScene(54, cardY + 58, 267, 104, 'night', t);
   drawMushroom(187, cardY + 124, 0.44, capById(state.active || 'blue'), t, { mood: 'sleepy', prop: 'blanket' });
   fillRR(48, cardY + 174, 279, 46, 14, '#F3F0FA', '#DDD7EE', 1);
   drawTextLines(ui.nightMsg || NIGHT_LINES[0], 187, cardY + 197, 255, 10.5, '#5E567F', 14, 'center');
@@ -6995,6 +7227,23 @@ function drawIncomingPanel(t) {
     drawTextLines(inc.msg || '写给未来的自己', 187, 288, 260, 11, C.ink, 15, 'center', 'bold');
     drawButton(44, 344, 138, 36, '✦ 也写一封', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openCapsuleCompose(); });
     drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'nyWish') {
+    drawOverlayTitle('一个新年愿望瓶', cap.name + ' 的主人装好了愿望', 180);
+    drawScene(60, 186, 255, 96, 'seaside', t);
+    drawMushroom(187, 254, 0.36, cap, t, { mood: 'happy', prop: 'note' });
+    fillRR(44, 262, 287, 44, 12, '#F3F0FA', '#DDD7EE', 1);
+    text(fitText('「' + (inc.msg || '新年慢慢来') + '」', 255, 11), 187, 284, 11, '#5E567F', 'center', 'bold');
+    text(inc.picked ? '你已经帮 TA 捞过这个愿望啦' : '点「捞一捞」把一句新年祝福寄回去', 187, 322, 9.5, inc.picked ? '#597A5C' : C.ink2, 'center');
+    drawButton(44, 340, 138, 36, inc.picked ? '✓ 已捞到' : '✦ 捞一捞', inc.picked ? '#E2F0DC' : C.pink, inc.picked ? '#597A5C' : '#FFFFFF', 11.5, function () { pickNyBottle(); });
+    drawButton(194, 340, 137, 36, '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  } else if (inc.kind === 'nyBless') {
+    drawOverlayTitle('新年祝福来啦', cap.name + ' 的主人帮你捞到了愿望', 180);
+    drawMushroom(187, 228, 0.44, cap, t, wearOpts({ mood: 'happy', prop: 'star' }));
+    fillRR(44, 262, 287, 46, 14, '#FFF9E7', '#EFE3C6', 1);
+    drawTextLines(inc.msg || '新的一年也会慢慢好起来的', 187, 285, 260, 11, C.ink, 15, 'center', 'bold');
+    text(inc.isNew ? '你的新年愿望又多了一份祝福' : '这份祝福之前已经收过啦', 187, 324, 9.5, inc.isNew ? '#B88A38' : C.ink2, 'center');
+    drawButton(44, 344, 138, 36, '✦ 我也许一个', '#EAF1E5', '#597A5C', 12, function () { closeOtherPanels(); openNyWishPanel(); });
+    drawButton(194, 344, 137, 36, '收下啦', C.pink, '#FFFFFF', 12, function () { closeOtherPanels(); });
   } else {
     drawOverlayTitle('来自朋友的小动态', '', 182);
     drawTextLines(inc.title || '朋友在想你', 48, 240, 279, 13, C.ink, 20, 'center', 'bold');
@@ -7238,6 +7487,8 @@ function drawPanels(t) {
   else if (ui.panel === 'capsule') drawCapsulePanel(t);
   else if (ui.panel === 'capsuleCompose') drawCapsuleComposePanel(t);
   else if (ui.panel === 'shop') drawShopPanel(t);
+  else if (ui.panel === 'nyCountdown') drawNyCountdownPanel(t);
+  else if (ui.panel === 'nyWish') drawNyWishPanel(t);
   else if (ui.panel === 'qrcard') drawQrCardPanel(t);
   else closeOtherPanels();
 }
@@ -7380,7 +7631,7 @@ WX.onTouchEnd(function (e) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || ''].join('|');
 }
 function friendSceneHint(scene, capId, q) {
   var cap = capById(gapCapFallback(capId));
@@ -7398,6 +7649,14 @@ function friendSceneHint(scene, capId, q) {
     var sgd2 = signById(qVal(q, 'sg'));
     var sgs = sgd2 ? sgd2 : signOf();
     return { kind: 'note', cap: cap.id, title: '朋友抽到「' + sgs.t + '」\n' + sgs.n + '\n你的今日一签在首页右下角' };
+  }
+  if (scene === 'nyCountdown') {
+    var nycd2 = nyCountdownOf(qVal(q, 'ny')) || nyCountdown();
+    return { kind: 'note', cap: cap.id, title: nycd2 ? ('朋友寄来一张跨年卡\n' + nycd2.name + ' · ' + nycd2.line) : '朋友寄来一张跨年卡' };
+  }
+  if (scene === 'nyBless') {
+    var nybm = cleanText(qVal(q, 'msg'), 24) || pickOne(NY_BLESS_LINES);
+    return { kind: 'note', cap: cap.id, title: '朋友捞到你的新年愿望啦\n「' + nybm + '」' };
   }
   if (scene === 'daily') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 正在过慢日子\n来看看你的小菇吧' };
   return null;
@@ -7473,6 +7732,10 @@ function handleLaunchQuery(q) {
     receiveSunset(q);
   } else if (scene === 'sunsetJoin') {
     receiveSunsetJoin(q);
+  } else if (scene === 'nyWish') {
+    receiveNyWish(q);
+  } else if (scene === 'nyBless') {
+    receiveNyBless(q);
   } else if (scene === 'letter' || scene === 'letterReply') {
     ui.tab = 'home';
     receiveLetter(q, scene === 'letterReply');
