@@ -5877,6 +5877,52 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     // 标记该热点为小菇热点（用于长按抱抱 / 拖拽拎起的识别）
     hotspots[hotspots.length - 1].isPet = true;
   }
+  // 多只同屏：已收集超过 1 只时，主菇旁补画最多 2 只「伙伴小菇」溜达待机。
+  // 纯视觉生命感：无热点、不挡来客/今日一问位置；主菇被拎起时伙伴照常留守原地。
+  drawHomeBuddies(t, si, mx, my, ms, cardY);
+}
+
+// 首页伙伴小菇：当天确定性出场阵容（hashStr 选定），两侧错落待机；有串门好友时只出 1 只且挪位避让。
+function drawHomeBuddies(t, si, mx, my, ms, cardY) {
+  if (!state.owned || state.owned.length <= 1) return;
+  var td = todayKey();
+  // 候选：已收集的非 active 小菇（按相遇顺序）
+  var active = state.active || (state.owned[0] && state.owned[0].cap) || 'blue';
+  var cand = [];
+  for (var i = 0; i < state.owned.length; i++) {
+    var cid = state.owned[i].cap;
+    if (cid && cid !== active) {
+      var c = capById(cid);
+      if (c && cand.indexOf(c) < 0) cand.push(c);
+    }
+  }
+  if (!cand.length) return;
+  // 确定性选当天出场阵容：按 hashStr 在候选里挑最多 2 只
+  var seed = hashStr(td + '|buddies|' + si);
+  var picked = [];
+  var pool = cand.slice();
+  var n = Math.min(2, pool.length);
+  for (var k = 0; k < n; k++) {
+    var idx = (seed + k * 31) % pool.length;
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  if (!picked.length) return;
+  // 有串门好友时让位：只出 1 只，且挪到主菇左前侧避免与来客(mx+92,my+16)重叠
+  var hasGuest = !!guestCap();
+  if (hasGuest) picked = picked.slice(0, 1);
+  // 两侧偏下位置（相对主菇）：避开今日一问入口 cardY+66（在场景框内底部，小菇偏下不撞）
+  var bs = Math.max(0.45, ms * 0.6);
+  var beat = Math.floor(t / IDLE_PERIOD);
+  for (var p = 0; p < picked.length; p++) {
+    var bx, by;
+    if (hasGuest) { bx = mx - 104; by = my + 30; }
+    else if (p === 0) { bx = mx - 100; by = my + 30; }
+    else { bx = mx + 110; by = my + 38; }
+    // 各自确定性待机动作（复用 IDLE_ACTS 池，按当天+拍+cap 哈希挑）
+    var actK = IDLE_ACTS[(hashStr(td + '|buddy|' + picked[p].id + '|' + Math.floor(beat / 2)) % IDLE_ACTS.length)].k;
+    var opts = wearOpts({ prop: '', mood: 'happy', idle: actK, idlePhase: (t / IDLE_PERIOD) % 1 });
+    drawMushroom(bx, by, bs, picked[p], t + (p ? 1.1 : 0.7), opts);
+  }
 }
 // 拎起落地：回弹动画 + 音效 + 震动 + 粒子
 function dropMushroom() {
@@ -6421,6 +6467,8 @@ function drawAlbum(t) {
     }); })(tabs[i].k);
   }
   var y = 128;
+  // 多只同屏 · 全员合影：已收集 ≥ 2 只时，图鉴顶部排排站一张合影
+  if (state.owned.length >= 2) drawAlbumGroupShot(y, t);
   if (ui.albumTab === 'caps') drawCapBook(y, t);
   else if (ui.albumTab === 'scenes') drawSceneBook(y, t);
   else if (ui.albumTab === 'photos') drawPhotoBook(y, t);
@@ -6494,6 +6542,36 @@ function unlockedScenes() {
   var out = [];
   for (var i = 0; i < SCENES.length; i++) if (map[SCENES[i].id]) out.push(SCENES[i].id);
   return out;
+}
+// 多只同屏 · 图鉴顶部「全员合影」：把已收集的小菇排排站，配一行小字。owned<2 时不画。
+function drawAlbumGroupShot(y, t) {
+  var n = state.owned.length;
+  if (n < 2) return;
+  // 合影卡片
+  var cardH = 96;
+  fillRR(16, y, 343, cardH, 16, '#FDF7EF', C.line, 1);
+  text('全员合影', 30, y + 18, 12, C.ink, 'left', 'bold');
+  // 排排站：横排，最多 7 只，按相遇顺序
+  var caps = [];
+  for (var i = 0; i < state.owned.length; i++) {
+    var c = capById(state.owned[i].cap);
+    if (c && caps.indexOf(c) < 0) caps.push(c);
+  }
+  var cnt = Math.min(caps.length, 7);
+  if (!cnt) return;
+  // 整体居中布局，小菇错落 y 做合影感
+  var totalW = 311; // 343 - 32
+  var stepX = totalW / Math.max(1, cnt);
+  var startX = 16 + 16 + stepX / 2;
+  var baseY = y + cardH - 36;
+  for (var k = 0; k < cnt; k++) {
+    var bx = startX + k * stepX;
+    var by = baseY + (k % 2 ? -3 : 3) + Math.sin(t * 1.5 + k) * 1.2;
+    var moodK = (k % 3 === 0) ? 'happy' : (k % 3 === 1 ? 'calm' : 'curious');
+    var actK = IDLE_ACTS[(hashStr(todayKey() + '|groupshot|' + k) % IDLE_ACTS.length)].k;
+    drawMushroom(bx, by, 0.42, caps[k], t + k * 0.6, wearOpts({ prop: '', mood: moodK, idle: actK, idlePhase: (t / IDLE_PERIOD) % 1 }));
+  }
+  text('一起慢日子的 ' + n + ' 只', 187, y + cardH - 12, 9.5, C.ink2, 'center', 'normal');
 }
 function drawCapBook(y, t) {
   fillRR(16, y, 343, H - navH - y - 14, 18, C.paper, C.line, 1);
