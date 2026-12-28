@@ -488,6 +488,17 @@ var MOOD_BUBBLE_RESPOND = {
   calm:    ['就这样慢慢来', '发呆也很好呀', '陪着它一起慢'],
   idle:    ['嗯，慢一点也好', '软软的一天', '菇菇在呢']
 };
+// 心事回访（round 44）：交给它的事过了两天，它用气泡软软问起一句。
+// ≥6 句 ≤14 字，慢日子口吻、不催促不评判；按 hashStr('ebackline|'+id+'|'+day) 取，同条目同设备一致。
+var ENERGY_BACK_LINES = [
+  '前两天那件小事，还好吗',
+  '交给我的那件，帮你放好了',
+  '它在我帽子里，软软的了',
+  '没事的，我替你记着呢',
+  '那天的小事，现在还暖吗',
+  '慢慢来，我一直替你守着',
+  '放我这儿的那句，还在哦'
+];
 // 气泡节奏：约 22 秒一拍（同一天同时段同设备一拍内一致冒或不冒），生命 ≈4.5 秒
 var BUBBLE_INTERVAL = 22;
 var BUBBLE_LIFE = 4.5;
@@ -3232,6 +3243,23 @@ function energyReplyFor(en) {
   var pool = ENERGY_REPLY_LINES;
   return pool[hashStr('energy|' + en.d + '|' + en.id) % pool.length];
 }
+// 心事回访（round 44）：扫已送达的 energyNotes，挑出「送达日距今 2~14 天」里最近的一条，
+// 做气泡软问句。确定性无随机；无合格条目返回 null。同条目一辈子只问一次（由 tipOnce 去重）。
+//   - en.reply 非空（已送达过回信）
+//   - en.day 非空且 dayDiff(en.day, td) 在 [2, 14]，太久远就不再提（避免翻旧账打扰）
+//   - 多条合格取 en.day 最大（最近送达的）
+function energyBackPick(td) {
+  if (!Array.isArray(state.energyNotes)) return null;
+  var best = null;
+  for (var i = 0; i < state.energyNotes.length; i++) {
+    var en = state.energyNotes[i];
+    if (!en || !en.reply || !en.day) continue;
+    var gap = dayDiff(en.day, td);
+    if (gap < 2 || gap > 14) continue;
+    if (!best || (en.day > best.day)) best = en;
+  }
+  return best;
+}
 function stashEnergyNote(msg) {
   if (msg == null) msg = '';
   msg = cleanText(String(msg), 40);
@@ -4081,6 +4109,26 @@ function walkAdvance(t, si, moodKey, weatherKey) {
     if (elapsed >= hold) {
       // 切换到走动相：fromSpot = 当前 toSpot，toSpot = 新确定性目标
       var next = walkTarget(si, moodKey, wk);
+      // 主动凑近（round 44）：白天（si < 6）偶尔自己踱到门口/窗边，到位后挥挥帽。
+      // 约 1/20 目标拍触发（Math.floor(t/WALK_HOLD) 为目标拍单位），确定性同天同拍同设备一致。
+      // 在「避免原地」判定之前覆盖 next：扫 WALK_SPOTS 取 door/window 点，挑一个与当前 toSpot 不同的；
+      // 找不到合格点则保持原 next（走确定性目标）。comingOver.t 留出 WALK_DUR 的走路时间 + 3.2s 挥帽。
+      if (si < 6 && (hashStr(todayKey() + '|comeover|' + si + '|' + Math.floor(t / WALK_HOLD)) % 20) === 0) {
+        var coIdx = -1, coAlt = -1;
+        for (var ci = 0; ci < WALK_SPOTS.length; ci++) {
+          var ck = WALK_SPOTS[ci].k;
+          if (ck === 'door' || ck === 'window') {
+            if (WALK_SPOTS[ci].k !== ws.toSpot.k) { coAlt = ci; if (coIdx < 0) coIdx = ci; }
+          }
+        }
+        if (coIdx >= 0) {
+          next = WALK_SPOTS[coIdx];
+          ui.comingOver = { t: WALK_DUR + 3.2 };
+        } else if (coAlt >= 0) {
+          next = WALK_SPOTS[coAlt];
+          ui.comingOver = { t: WALK_DUR + 3.2 };
+        }
+      }
       // 避免原地不动（同点重选）：若新目标与当前相同，换另一个不同点
       if (next.k === ws.toSpot.k && WALK_SPOTS.length > 1) {
         var altBase = hashStr(todayKey() + '|walk|' + si + '|' + (moodKey || 'calm') + '|alt');
@@ -4173,7 +4221,16 @@ function drawHomeMoodBubble(t, si, mx, my, ms, cardY) {
     if (moodBubbleDue(t, si)) {
       var mk = liveMood(si, true);
       var bk = MOOD_BUBBLE_LINES[mk.key] ? mk.key : 'idle';
-      ui.moodBubble = b = { line: moodBubbleLine(si, bk), key: bk, t: BUBBLE_LIFE, w: 0, x: mx, y: my - 78 * ms };
+      var bline = moodBubbleLine(si, bk);
+      // 心事回访（round 44）：交给它的事过了两天，用气泡软软问起一句（复用既有 spawn 路径，
+      // 不新通道、不改 lastBubbleBeat/b.w/衰减契约）。每拍 1/3 概率 + tipOnce 一辈子只问一次。
+      // 强情绪/手势期已被 moodBubbleDue 的既有门挡掉，不绕过。
+      var en = energyBackPick(todayKey());
+      if (en && (hashStr('eback|' + en.id + '|' + curBeat) % 3) === 0 && tipOnce('eback:' + en.id)) {
+        bline = ENERGY_BACK_LINES[hashStr('ebackline|' + en.id + '|' + en.day) % ENERGY_BACK_LINES.length];
+        bk = 'calm';
+      }
+      ui.moodBubble = b = { line: bline, key: bk, t: BUBBLE_LIFE, w: 0, x: mx, y: my - 78 * ms };
       ctx.font = 'normal 9.5px ' + FONT;
       b.w = clamp(ctx.measureText(b.line).width + 24, 46, 172);
     }
@@ -6592,6 +6649,9 @@ var ui = {
   // 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉、不互动、不进存档。
   // 仅首页且无面板时活跃；复用 _encounterCache 单对象，不活跃时置 null。
   encounterState: null,
+  // 主动凑近（round 44）：白天偶尔自己踱到门口/窗边，到位后挥挥帽。纯运行态不进存档；
+  // walkAdvance 在 hold→walk 切换拍按 hashStr 置 { t }，frame 衰减块递减到 0 清空。走动期不画挥帽。
+  comingOver: null,
   // 低打扰温柔提醒（round 36）：同一次连续坐姿里的互动累计，纯运行态不进存档。
   //   sessActs      这一段坐姿累计的互动次数（每日 stats 的增量之和）
   //   sessLastTotals 上一帧的每日统计总和，用来算本帧增量；null 表示还没初始化
@@ -7212,6 +7272,9 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   var blink = (Math.sin(t * 0.9) > 0.986) || opts.blink;
   var mood = opts.mood || 'calm';
   var idleK = opts.idle || '';
+  // 主动凑近（round 44）：到位后挥挥帽，覆盖原待机动作（复用 round9 'wave' 现成姿态）。
+  // 走动期 drawHomeMushroom 已传 comingOver:0，这里不会覆盖 walk 视觉；拎起/抱抱/坐姿态由各自 opts 守门，不冲突。
+  if (opts.comingOver === 1) idleK = 'wave';
   var idleP = typeof opts.idlePhase === 'number' ? clamp(opts.idlePhase, 0, 1) : 0;
 
   // 待机行为：小幅度的姿态变化，不改变整体布局
@@ -8001,6 +8064,9 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     // 隐藏彩蛋瞬时反馈（round 25）：只在首页主菇传，分享卡/图鉴/合影不传不泄漏
     easter: ui.easterFx ? ui.easterFx.pose : '',
     easterT: ui.easterFx ? clamp(ui.easterFx.t, 0, 1.4) : 0,
+    // 主动凑近（round 44）：凑近到位后挥挥帽，复用 round9 现成 'wave' 姿态；走动期不覆盖（走路用 walk 视觉）。
+    // 只首页主菇传；闲时 idle='wave' 覆盖原待机动作，其他 opts 不动。
+    comingOver: ui.comingOver && (!ws || ws.phase !== 'walk') ? 1 : 0,
     // 坐蒲团（round 30）：停留相且脚下点是 mat 且摆了软蒲团 → 坐姿；拎起/落地/抱抱时不算
     sit: (ws && ws.phase !== 'walk' && ws.toSpot && ws.toSpot.k === 'mat' && walkDecoCushion() && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0)) ? 1 : 0
   };
@@ -11992,6 +12058,11 @@ function frame() {
   if (ui.moodBubble) {
     ui.moodBubble.t -= dt;
     if (ui.moodBubble.t <= 0) ui.moodBubble = null;
+  }
+  // 主动凑近余韵（round 44）：独立衰减块，不并进 touchFx/easterFx 既有块；到 0 清空。
+  if (ui.comingOver) {
+    ui.comingOver.t -= dt;
+    if (ui.comingOver.t <= 0) ui.comingOver = null;
   }
 
   if (ui.boxPhase === 'shake') {
