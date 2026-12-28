@@ -2113,8 +2113,23 @@ function drawGrowthBookPanel(t) {
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
   drawOverlayTitle('我们的日子', '和它一起走过的细碎，都收在这里', cardY + 28);
-  var top = cardY + 64;
-  var viewH = cardH - 64 - 52;
+  // 顶部阶段总览：当前阶段 / 天数 / 亲密度 / 距下一阶段，复用 companionStage 派生
+  var ovH = 72;
+  var stg = companionStage();
+  var bond = bondInfo(state.petCount || 0);
+  var ovY = cardY + 64;
+  fillRR(40, ovY, 287, ovH, 14, '#FBEDE6', '#F0D9CF', 1);
+  text(stg.name, 56, ovY + 26, 15, '#B06D5F', 'left', 'bold');
+  if (bond && bond.name) text(bond.name, 56, ovY + 46, 10, C.ink2, 'left');
+  text('第 ' + stg.days + ' 天', 312, ovY + 26, 12, C.ink, 'right', 'bold');
+  text(stg.hasNext ? ('再陪 ' + stg.nextIn + ' 天') : '满一年啦', 312, ovY + 46, 10, C.ink2, 'right');
+  var dot0 = 56;
+  for (var di = 0; di < COMPANION_STAGES.length; di++) {
+    ctx.fillStyle = di <= stg.idx ? C.pink : '#F0D9CF';
+    ctx.beginPath(); ctx.arc(dot0 + di * 18, ovY + 62, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  var top = cardY + 64 + ovH;
+  var viewH = cardH - 64 - ovH - 52;
   var rowH = 58, contentH = items.length * rowH;
   ui.growthScroll = clamp(ui.growthScroll || 0, 0, Math.max(0, contentH - viewH));
   ctx.save();
