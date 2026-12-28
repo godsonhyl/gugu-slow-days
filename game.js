@@ -4325,7 +4325,8 @@ var state = {
   cards: [],
   cardOwned: [],
   weatherSeen: {},
-  daySnaps: []
+  daySnaps: [],
+  numVol: 1
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -4451,6 +4452,10 @@ else {
   _ysClean.sort(function (a, b) { return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
   state.daySnaps = _ysClean.slice(-366);
 }
+// 氛围白噪音量（round 35）：0~1 之间的衰减系数，默认 1；暂不暴露 UI，引擎统一乘它
+if (typeof state.numVol !== 'number' || isNaN(state.numVol)) state.numVol = 1;
+else if (state.numVol < 0) state.numVol = 0;
+else if (state.numVol > 1) state.numVol = 1;
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -6345,6 +6350,92 @@ function buzz(level) {
     if (!WX.vibrateShort) return;
     WX.vibrateShort({ type: (level === 'heavy' || level === 'medium') ? level : 'light' });
   } catch (e) {}
+}
+
+// ---------- 氛围白噪（round 35） ----------
+// 持续环境声：循环白噪 buffer → lowpass 滤波塑形 → gain（受 state.numVol 衰减）
+//   → LFO 呼吸调制。参数写死在 NOISE_TABLE（确定性）。所有 Audio 调用包 try/catch
+//   静默降级（老基础库 / 无 AudioContext / shell 模式均不抛错）。noiseKind 是
+//   模块级运行态，不进存档——切后台重开默认无声，符合低打扰。
+var NOISE_TABLE = {
+  rain: { lp: 900, gain: 0.10, lfo: 0.40, lfoDepth: 0.035, name: '小雨' },
+  sea:  { lp: 620, gain: 0.12, lfo: 0.09, lfoDepth: 0.050, name: '海边' },
+  wind: { lp: 380, gain: 0.08, lfo: 0.16, lfoDepth: 0.028, name: '风'   }
+};
+var NOISE_NAME = { rain: '小雨', sea: '海边', wind: '风' };
+var _noiseBuf = null;
+function getNoiseBuf() {
+  if (!sfxCtx) return null;
+  if (_noiseBuf) return _noiseBuf;
+  try {
+    var len = Math.floor((sfxCtx.sampleRate || 44100) * 2);
+    var buf = sfxCtx.createBuffer(1, len, sfxCtx.sampleRate || 44100);
+    var data = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    _noiseBuf = buf;
+    return buf;
+  } catch (e) { return null; }
+}
+var noiseNodes = null; // { src, filter, gain, lfo, lfoGain }
+var noiseKind = '';
+function stopNoise() {
+  if (!noiseNodes) { noiseKind = ''; return; }
+  try { if (noiseNodes.src) noiseNodes.src.stop(0); } catch (e) {}
+  try { if (noiseNodes.lfo) noiseNodes.lfo.stop(0); } catch (e) {}
+  try { if (noiseNodes.src) noiseNodes.src.disconnect(); } catch (e) {}
+  try { if (noiseNodes.filter) noiseNodes.filter.disconnect(); } catch (e) {}
+  try { if (noiseNodes.gain) noiseNodes.gain.disconnect(); } catch (e) {}
+  try { if (noiseNodes.lfo) noiseNodes.lfo.disconnect(); } catch (e) {}
+  try { if (noiseNodes.lfoGain) noiseNodes.lfoGain.disconnect(); } catch (e) {}
+  noiseNodes = null;
+  noiseKind = '';
+}
+function startNoise(kind) {
+  if (!state || !state.sfxOn) return false;
+  sfxInit();
+  if (!sfxCtx) return false;
+  var cfg = NOISE_TABLE[kind];
+  if (!cfg) return false;
+  stopNoise(); // 切换前先停旧
+  try {
+    var buf = getNoiseBuf();
+    if (!buf) return false;
+    var src = sfxCtx.createBufferSource();
+    src.loop = true;
+    src.buffer = buf;
+    var filter = sfxCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cfg.lp;
+    var vol = (typeof state.numVol === 'number') ? state.numVol : 1;
+    if (vol < 0) vol = 0; else if (vol > 1) vol = 1;
+    var g = sfxCtx.createGain();
+    g.gain.value = cfg.gain * vol;
+    // LFO 呼吸：低频振荡器 → lfoGain 调制深度 → 接到主 gain.gain（AudioParam）
+    var lfo = sfxCtx.createOscillator();
+    lfo.frequency.value = cfg.lfo;
+    var lfoGain = sfxCtx.createGain();
+    lfoGain.gain.value = cfg.lfoDepth;
+    src.connect(filter);
+    filter.connect(g);
+    if (sfxCtx.destination) g.connect(sfxCtx.destination);
+    lfo.connect(lfoGain);
+    lfoGain.connect(g.gain);
+    src.start(0);
+    lfo.start(0);
+    noiseNodes = { src: src, filter: filter, gain: g, lfo: lfo, lfoGain: lfoGain };
+    noiseKind = kind;
+    return true;
+  } catch (e) {
+    stopNoise();
+    return false;
+  }
+}
+// 点设置行循环：off → rain → sea → wind → off。同 kind 再点 = 关掉。
+function toggleNoise(kind) {
+  if (kind === noiseKind) { stopNoise(); return false; }
+  var ok = startNoise(kind);
+  if (!ok) showToast('这个环境放不了声音');
+  return ok;
 }
 
 // ---------- 场景绘制 ----------
@@ -8655,7 +8746,7 @@ function drawSettingsRow(y, label, on, sub, fn) {
   addHot(40, y, 287, 52, fn);
 }
 function drawSettingsPanel(t) {
-  var cardH = 352;
+  var cardH = 412; // round 35：加白噪行后加高，四行行距 60 不变
   var cardY = clamp(Math.round((H - cardH) / 2), 80, 160);
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
@@ -8664,6 +8755,7 @@ function drawSettingsPanel(t) {
     state.sfxOn = !state.sfxOn;
     save();
     if (state.sfxOn) { playSfx('tap'); buzz('light'); }
+    else stopNoise(); // 关音效时顺手停白噪（共用一条音频通路的礼貌）
   });
   drawSettingsRow(cardY + 124, '轻震动', !!state.buzzOn, '关键反馈时轻轻震一下', function () {
     state.buzzOn = !state.buzzOn;
@@ -8676,9 +8768,15 @@ function drawSettingsPanel(t) {
     if (state.remindOn) { playSfx('tap'); buzz('light'); requestComeback(); }
     else showToast('好，不打扰啦');
   });
-  text('音效由极简振荡器现场合成，音量小、时值短；', 187, cardY + 272, 9.5, C.ink2, 'center');
-  text('三个小开关互不影响。', 187, cardY + 290, 9.5, C.ink2, 'center');
-  drawButton(44, cardY + 306, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
+  // 氛围白噪（round 35）：点一下循环 小雨 → 海边 → 风 → 停；正在放时开关亮着
+  drawSettingsRow(cardY + 244, '氛围白噪', noiseKind !== '', noiseKind === '' ? '小雨 · 海边 · 风 · 点它切换' : ('正在听 · ' + (NOISE_NAME[noiseKind] || '')), function () {
+    var next = noiseKind === '' ? 'rain' : (noiseKind === 'rain' ? 'sea' : (noiseKind === 'sea' ? 'wind' : ''));
+    if (next === '') { stopNoise(); showToast('先安静一会儿'); }
+    else if (toggleNoise(next)) { playSfx('tap'); buzz('light'); }
+  });
+  text('音效由极简振荡器现场合成，音量小、时值短；', 187, cardY + 306, 9.5, C.ink2, 'center');
+  text('白噪是循环底噪很轻地铺着，四个开关互不影响。', 187, cardY + 324, 9.5, C.ink2, 'center');
+  drawButton(44, cardY + 340, 271, 30, '好啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); playSfx('close'); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); playSfx('close'); });
 }
 // ---------- 衣帽间面板（tap-to-equip 换装）----------
