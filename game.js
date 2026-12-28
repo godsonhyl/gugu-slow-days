@@ -819,7 +819,10 @@ var DECOS = [
   { id: 'calendar',  name: '小挂历',   price: 40, line: '把日子一天天翻过去' },
   { id: 'lantern',   name: '小灯笼',   price: 60, line: '暖黄的光，软软的夜' },
   { id: 'plaque',    name: '心愿木牌', dup: true, line: '用一只重复小菇换来的' },
-  { id: 'flowerbed', name: '小花坛',   dup: true, line: '把重复的小菇种成了花' }
+  { id: 'flowerbed', name: '小花坛',   dup: true, line: '把重复的小菇种成了花' },
+  { id: 'stump',  name: '小树桩',  nat: 'days',  line: '相伴满 7 天，院子里自己长出来的' },
+  { id: 'moss',   name: '小苔藓',  nat: 'fog',   line: '起过雾的清晨，墙角悄悄铺了绿' },
+  { id: 'starjar',name: '星星罐',  nat: 'night',line: '熬过深夜的人，会分到一小罐星星' }
 ];
 var DECO_MAX = 4;
 function decoById(id) {
@@ -921,6 +924,7 @@ function rotateDeco(idx, persist) {
 function buyDeco(id) {
   var d = decoById(id);
   if (!d) return;
+  if (d.nat) { showToast('这件要自然长出来，买不到哦'); return; }
   if (hasDeco(id)) { showToast('已经拥有这件啦'); return; }
   if (d.dup) {
     var caps = dupCaps();
@@ -937,6 +941,61 @@ function buyDeco(id) {
   showToast('「' + d.name + '」买好啦，摆进菇窝看看');
 }
 function openShopPanel() { closeOtherPanels(); ui.shopScroll = 0; normalizeDeco(); ui.panel = 'shop'; }
+
+// ---------- 自然小物（round 32）----------
+// 三件"自然长出来"的小物（stump/moss/starjar），买不了、换不了，条件达成自动出现 + 弹里程碑卡。
+// nat 判定全部从现有 state 派生：days→相伴满 7 天、fog→起过雾的清晨、night→深夜打开过（life.owl）。
+function natDecoReady(d) {
+  if (!d || !d.nat) return false;
+  if (d.nat === 'days') return daysTogether() >= 7;
+  if (d.nat === 'fog') return !!(state.weatherSeen && state.weatherSeen.fog);
+  if (d.nat === 'night') return !!(state.life && state.life.owl);
+  return false;
+}
+// 自然小物的解锁条件短语（杂货铺未达成行展示）
+function natDecoCondText(d) {
+  if (d.nat === 'days') return '相伴满 7 天';
+  if (d.nat === 'fog') return '起雾的清晨';
+  if (d.nat === 'night') return '深夜打开过';
+  return '';
+}
+// 检查自然小物解锁：条件达成且尚未拥有则自动加入 decoOwned + 弹里程碑卡（tipOnce 去重）。
+// 在 dailyRefresh 翻新分支（天气采集块后）与 boot 后各调一次，幂等。
+function checkNatDecos(td) {
+  if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
+  var changed = false;
+  for (var i = 0; i < DECOS.length; i++) {
+    var d = DECOS[i];
+    if (!d.nat) continue;
+    if (hasDeco(d.id)) continue;
+    if (!natDecoReady(d)) continue;
+    if (!tipOnce('nat:' + d.id)) continue;
+    state.decoOwned.push(d.id);
+    changed = true;
+    pushMoment(d.name + ' 来了', d.line, state.active || 'blue', 'milestone', { deco: d.id });
+    playSfx('milestone');
+    buzz('medium');
+  }
+  if (changed) save();
+}
+
+// ---------- 一键归位（round 32）----------
+// 把当前摆放的小物按序重排成整齐一排：x = 0.10 + idx*0.26、y = 0.62、r = 0，保留 gift/by 字段。
+function tidyDecos() {
+  normalizeDeco();
+  if (!Array.isArray(state.deco)) state.deco = [];
+  for (var i = 0; i < state.deco.length && i < DECO_MAX; i++) {
+    var e = state.deco[i];
+    if (!e || typeof e !== 'object') continue;
+    e.x = 0.10 + i * 0.26;
+    e.y = 0.62;
+    e.r = 0;
+  }
+  save();
+  showToast('都放得整整齐齐');
+  playSfx('tap');
+  buzz('light');
+}
 
 // ---------- 跨年限定（12/26 ~ 1/3 时间窗口）----------
 // 跨年倒计时：每天一句确定性寄语（12-26 ~ 01-01）
@@ -1070,7 +1129,7 @@ function drawDecoLayer(x, y, w, h, t) {
     ctx.save();
     ctx.translate(dx, dy);
     if (d.r) ctx.rotate(d.r * Math.PI / 180);
-    drawDecoItem(0, 0, s, d.id, t + i * 0.7);
+    if (!drawDecoNatItem(0, 0, s, d.id, t + i * 0.7)) drawDecoItem(0, 0, s, d.id, t + i * 0.7);
     if (d.gift) { // 好友送的心意件：角标 ♥ + 署名
       ctx.fillStyle = '#F0A6BE';
       ctx.beginPath(); ctx.arc(s * 12, -s * 30, s * 5, 0, Math.PI * 2); ctx.fill();
@@ -1160,6 +1219,53 @@ function drawDecoItem(x, y, s, id, t) {
     }
   }
   ctx.restore();
+}
+// 自然小物绘制（round 32）：只画 stump/moss/starjar 三件，未知 id 返回 false 走 drawDecoItem 兜底。
+// 不改 drawDecoItem 内部（并行红线），由 drawDecoLayer/杂货铺缩略处分发调用。
+function drawDecoNatItem(x, y, s, id, t) {
+  if (id !== 'stump' && id !== 'moss' && id !== 'starjar') return false;
+  ctx.save();
+  if (id === 'stump') {
+    // 矮圆台树桩：顶面 + 两圈年轮 + 顶上冒一颗小蘑菇嫩芽（随 t 轻微点头）
+    fillRR(x - 9 * s, y - 12 * s, 18 * s, 12 * s, 3 * s, '#B08A5E', '#9A7448', 1 * s);
+    ctx.fillStyle = '#C9A476';
+    ctx.beginPath(); ctx.ellipse(x, y - 12 * s, 9 * s, 3.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#B08A5E'; ctx.lineWidth = 1 * s;
+    ctx.beginPath(); ctx.ellipse(x, y - 12 * s, 5.5 * s, 2 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x, y - 12 * s, 2.5 * s, 1 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    var nod = Math.sin(t * 1.3) * 1 * s;
+    fillRR(x - 1 * s, y - 20 * s + nod, 2 * s, 8 * s, 1 * s, '#F3E3C4');
+    ctx.fillStyle = '#F2C7C0';
+    ctx.beginPath(); ctx.arc(x, y - 21 * s + nod, 3.2 * s, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#E8837A';
+    ctx.beginPath(); ctx.arc(x - 1.2 * s, y - 22.5 * s + nod, 0.8 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 1.4 * s, y - 21.5 * s + nod, 0.6 * s, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'moss') {
+    // 贴地绿绒斑：三枚重叠椭圆 + 两根小草叶（随 t 微摆）
+    ctx.fillStyle = '#A6C99C';
+    ctx.beginPath(); ctx.ellipse(x - 7 * s, y - 4 * s, 8 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x + 6 * s, y - 3 * s, 7 * s, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8FC08A';
+    ctx.beginPath(); ctx.ellipse(x, y - 5 * s, 6 * s, 3.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#7AA86F'; ctx.lineWidth = 1 * s;
+    var sway1 = Math.sin(t * 1.1) * 1.5 * s;
+    var sway2 = Math.sin(t * 1.1 + 1.4) * 1.5 * s;
+    ctx.beginPath(); ctx.moveTo(x - 4 * s, y - 6 * s); ctx.quadraticCurveTo(x - 4 * s + sway1, y - 13 * s, x - 3 * s + sway1, y - 15 * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 3 * s, y - 6 * s); ctx.quadraticCurveTo(x + 3 * s + sway2, y - 12 * s, x + 4 * s + sway2, y - 14 * s); ctx.stroke();
+  } else if (id === 'starjar') {
+    // 玻璃罐：半透明白底 + 描边 + 罐里三颗小星星（一颗呼吸明暗）+ 罐口小木盖
+    fillRR(x - 7 * s, y - 18 * s, 14 * s, 18 * s, 4 * s, 'rgba(255,253,249,0.75)', '#EADCC8', 1 * s);
+    fillRR(x - 5.5 * s, y - 24 * s, 11 * s, 4 * s, 2 * s, '#C9A476', '#B08A5E', 0.5 * s);
+    var twk = 0.55 + 0.4 * Math.sin(t * 2);
+    ctx.fillStyle = '#F5D98B';
+    text('★', x - 3.2 * s, y - 8 * s, 5 * s, C.ink, 'center', 'bold');
+    ctx.globalAlpha = twk;
+    text('★', x + 2.6 * s, y - 13 * s, 6 * s, C.ink, 'center', 'bold');
+    ctx.globalAlpha = 1;
+    text('★', x - 1 * s, y - 15.5 * s, 4 * s, C.ink, 'center', 'bold');
+  }
+  ctx.restore();
+  return true;
 }
 
 function guestCap() {
@@ -5875,6 +5981,10 @@ function dailyRefresh() {
         pushMoment('一起遇过四种天气', '晴、云、雨、雾，都是我们的日子', state.active || 'blue', 'calm', {});
       }
     } catch (e) {}
+    // 自然小物（round 32）：翻新时检查三项自然条件（相伴 7 天 / 起过雾 / 深夜打开过）
+    // 天气采集在前（可能刚刚记下今天起雾），owl 写入在下方 hrNow 行——为兜住深夜 owl 的情况，
+    // boot 后还会再补调一次 checkNatDecos（幂等，tipOnce 去重）。
+    try { checkNatDecos(td); } catch (e) {}
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
     if (!state.dayMarks[td]) state.dayMarks[td] = { c: state.active || 'blue', e: todayEventIdx() };
     var markKeys = [];
@@ -5946,6 +6056,9 @@ function dailyRefresh() {
   }
 }
 dailyRefresh();
+// 自然小物（round 32）补触发：深夜打开时 owl 标记在翻新分支内刚写入、
+// 但若今天早已翻新过（第二次 onShow 不进翻新分支），boot/每次唤醒都补查一次，幂等去重。
+try { checkNatDecos(todayKey()); } catch (e) {}
 if (saveLoadedFresh) setTimeout(function () { showToast('换了个新本子，重新慢慢记'); }, 0);
 
 // ---------- 界面状态 ----------
@@ -9491,6 +9604,8 @@ function drawShopPanel(t) {
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
   drawOverlayTitle('菇窝杂货铺', '买小物件 · 拖拽摆放 · 点 ↻ 旋转 · 点 ✕ 收起', cardY + 28);
+  // 一键归位（round 32）：放在预览区右下角内侧，不盖说明文字行（cardY+54）也不挡已摆件拖动主路径
+  drawButton(223, cardY + 166, 96, 20, '✦ 一键归位', '#FFF3DC', '#8A6A3C', 9, function () { tidyDecos(); });
   // 布置预览区：场景框 + 已摆放物件可拖动 + 每件带 ↻ 旋转 / ✕ 收起
   var pvX = 40, pvY = cardY + 58, pvW = 287, pvH = 132;
   ctx.save();
@@ -9569,13 +9684,16 @@ function drawShopPanel(t) {
     var ry = top + i * rowH - ui.shopScroll;
     if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
     fillRR(40, ry, 287, rowH - 6, 12, i % 2 ? '#FBF4E8' : '#FFF9E7', '#EFE3C6', 1);
-    drawDecoItem(72, ry + 36, 0.8, d.id, t + i);
+    if (!drawDecoNatItem(72, ry + 36, 0.8, d.id, t + i)) drawDecoItem(72, ry + 36, 0.8, d.id, t + i);
     var owned = hasDeco(d.id);
     var isPlaced = decoEntryIndex(d.id) >= 0;
     text(d.name, 108, ry + 18, 11.5, C.ink, 'left', 'bold');
     text(d.line, 108, ry + 32, 9, C.ink2, 'left');
     if (owned) {
       text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
+    } else if (d.nat) {
+      // 自然小物（round 32）：未长出来前显示条件短语，不显示价格/重复款行
+      text('自然会有 · ' + natDecoCondText(d), 108, ry + 46, 9, '#8FA08A', 'left', 'bold');
     } else {
       text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 46, 9, '#B06D5F', 'left', 'bold');
     }
@@ -9585,6 +9703,11 @@ function drawShopPanel(t) {
       drawButton(btnX, ry + 12, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (owned) {
       drawButton(btnX, ry + 12, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+    } else if (d.nat) {
+      // 自然小物未达成：淡灰标签，不注册热点
+      fillRR(btnX, ry + 12 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
+      fillRR(btnX, ry + 12, btnW, 30, 14, '#EAE3D6');
+      text('待它自己来', btnX + btnW / 2, ry + 12 + 15, 10, '#B0A99A', 'center', 'bold');
     } else if (d.dup) {
       var canDup = dupCaps().length > 0;
       drawButton(btnX, ry + 12, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
