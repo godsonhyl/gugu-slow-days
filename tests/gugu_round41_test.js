@@ -6,7 +6,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx(rec) {
   const noop = function () {};
@@ -105,8 +106,9 @@ function boot(opts) {
   var spool = g.TERM_COMPANY_LINES.sparkle;
   assert(spool.indexOf(unknown) >= 0, 'T2 unknown fx falls back to sparkle pool, got "' + unknown + '"');
   // 无 Math.random 依赖：两个新源码段里不得出现 Math.random（且确定性复算对得上）
-  var csA = srcText.slice(srcText.indexOf('var TERM_COMPANY_LINES ='), srcText.indexOf('var VISIT_MSGS ='));
-  var csB = srcText.slice(srcText.indexOf('function termCompanyLine('), srcText.indexOf('function hasTermStamp('));
+  // 拆分后 TERM_COMPANY_LINES 在 src/data.js，termCompanyLine 函数在 game.js。
+  var csA = _dataJs.slice(_dataJs.indexOf('var TERM_COMPANY_LINES ='), _dataJs.indexOf('var VISIT_MSGS ='));
+  var csB = src.slice(src.indexOf('function termCompanyLine('), src.indexOf('function hasTermStamp('));
   assert(csA.indexOf('Math.random') < 0 && csB.indexOf('Math.random') < 0, 'T2 no Math.random in TERM_COMPANY_LINES/termCompanyLine');
 }
 
@@ -311,9 +313,10 @@ function boot(opts) {
   var sk = Object.keys(g.state).filter(function (k) { return /company|ornament|termComp/i.test(k); });
   assert(sk.length === 0, 'T6 no new state keys for term company: ' + sk.join(','));
   // 新增代码段无 let/const/=>/Math.random
-  var seg1 = srcText.slice(srcText.indexOf('var TERM_COMPANY_LINES ='), srcText.indexOf('var VISIT_MSGS ='));
-  var seg2 = srcText.slice(srcText.indexOf('function termCompanyLine('), srcText.indexOf('function hasTermStamp('));
-  var seg3 = srcText.slice(srcText.indexOf('function drawTermOrnament('), srcText.indexOf('function drawHomeSceneCard('));
+  // 拆分后 seg1 的表段在 src/data.js，seg2/seg3 的函数段在 game.js。
+  var seg1 = _dataJs.slice(_dataJs.indexOf('var TERM_COMPANY_LINES ='), _dataJs.indexOf('var VISIT_MSGS ='));
+  var seg2 = src.slice(src.indexOf('function termCompanyLine('), src.indexOf('function hasTermStamp('));
+  var seg3 = src.slice(src.indexOf('function drawTermOrnament('), src.indexOf('function drawHomeSceneCard('));
   [seg1, seg2, seg3].forEach(function (seg, idx) {
     assert(seg.length > 20, 'T6 seg' + idx + ' found');
     assert(seg.indexOf('let ') < 0 && seg.indexOf('const ') < 0, 'T6 seg' + idx + ' no let/const');

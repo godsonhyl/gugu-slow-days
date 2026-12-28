@@ -6,7 +6,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx(rec) {
   const noop = function () {};
@@ -242,13 +243,15 @@ function evalInGlobal(name) {
   var iSnap = srcText.indexOf('function todaySnapshot');
   var snapSeg = srcText.slice(iSnap, iSnap + 2000);
   assert(snapSeg.indexOf('holiday') < 0 && snapSeg.indexOf('HOLIDAY') < 0, 'T9 todaySnapshot has no holiday/HOLIDAY field');
-  // HOLIDAY_DECOR 绘制函数无 Math.random
+  // HOLIDAY_DECOR 绘制函数无 Math.random（HOLIDAY_DECOR 仍留在 game.js，含 function 字段）
   var iDec = srcText.indexOf('var HOLIDAY_DECOR');
-  var segDec = srcText.slice(iDec, iDec + 4000);
+  var iDecEnd = srcText.indexOf('\n};', iDec) + 2;
+  var segDec = srcText.slice(iDec, iDecEnd > iDec ? iDecEnd : iDec + 4000);
   assert(segDec.indexOf('Math.random') < 0, 'T9 HOLIDAY_DECOR no Math.random');
-  // ES5: 新段无 let/const/=>/`
-  var iHL = srcText.indexOf('var HOLIDAY_LINES');
-  var segHL = srcText.slice(iHL, iHL + 5000);
+  // ES5: 新段无 let/const/=>/`（HOLIDAY_LINES 在 src/data.js）
+  var iHL = _dataJs.indexOf('var HOLIDAY_LINES');
+  var iHLEnd = _dataJs.indexOf('var VISIT_MSGS', iHL);
+  var segHL = _dataJs.slice(iHL, iHLEnd > iHL ? iHLEnd : iHL + 5000);
   assert(!/\b(let|const)\s/.test(segHL), 'T9 no let/const in HOLIDAY tables/decor');
   assert(segHL.indexOf('=>') < 0, 'T9 no arrow fns in HOLIDAY tables/decor');
   assert(segHL.indexOf('`') < 0, 'T9 no template literals in HOLIDAY tables/decor');

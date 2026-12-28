@@ -7,7 +7,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -331,10 +332,13 @@ function findBeatFor(g, mode) {
   var head = srcText.slice(fIdx, fIdx + 400);
   assert(head.indexOf('state.owned.length <= 1') >= 0, 'T6 owned<=1 return in first 400 chars');
   // 新增代码段无 let/const/=>/Math.random
-  var segStart = srcText.indexOf('var BUDDY_TOGETHER');
-  var segEnd = srcText.indexOf('// 拎起落地：回弹动画', segStart);
-  var seg = srcText.slice(segStart, segEnd);
-  assert(segStart > 0 && segEnd > segStart, 'T6 new code segment located');
+  // 拆分后 BUDDY_TOGETHER 在 src/data.js，buddyTogetherMode/drawHomeBuddies 在 game.js；段由两块拼成。
+  var dSegStart = _dataJs.indexOf('var BUDDY_TOGETHER');
+  var dSegEnd = _dataJs.indexOf('// 多轮碎聊（round 52）', dSegStart);
+  var gjSegStart = src.indexOf('function buddyTogetherMode(');
+  var gjSegEnd = src.indexOf('// 拎起落地：回弹动画', gjSegStart);
+  var seg = _dataJs.slice(dSegStart, dSegEnd) + '\n' + src.slice(gjSegStart, gjSegEnd);
+  assert(dSegStart > 0 && dSegEnd > dSegStart && gjSegStart > 0 && gjSegEnd > gjSegStart, 'T6 new code segment located');
   assert(seg.indexOf('let ') < 0 && seg.indexOf('const ') < 0, 'T6 no let/const in new code');
   assert(seg.indexOf('=>') < 0, 'T6 no arrow in new code');
   assert(seg.indexOf('Math.random') < 0, 'T6 no Math.random in new code');

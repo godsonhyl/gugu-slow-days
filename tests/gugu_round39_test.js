@@ -10,7 +10,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx(opts) {
   const noop = function () {};
@@ -217,10 +218,15 @@ function boot(opts) {
   const saved = h.store['gugu_days_save_v1'] || {};
   assert(saved.growth === undefined && saved.season === undefined, 'T6 saved state has no growth/season key');
   // 新代码段：无 Math.random、无 let/const/=>、无 state.xxx 新字段（只依赖 daysTogether / 月份）
-  const segStart = srcText.indexOf('// ---------- 缓慢成长痕迹（round 39）');
-  const segEnd = srcText.indexOf('function drawMushroom(', segStart);
-  assert(segStart > 0 && segEnd > segStart, 'T6 new code segment located');
-  const seg = srcText.slice(segStart, segEnd);
+  // 拆分后（src/data.js）该段由两块拼成：data.js 的表段 + game.js 的档位/绘制函数段。
+  const dataSegStart = _dataJs.indexOf('// ---------- 缓慢成长痕迹（round 39）');
+  const dataSegEnd = _dataJs.indexOf('// 两只共处小动作（round 40');
+  const gjSegStart = src.indexOf('// 相伴天数 → 成长档位');
+  const gjSegEnd = src.indexOf('// ---------- 蘑菇绘制 ----------');
+  const segStart = dataSegStart + gjSegStart; // 仅用于「located」断言的非负判断
+  const segEnd = gjSegEnd;
+  assert(dataSegStart >= 0 && dataSegEnd > dataSegStart && gjSegStart >= 0 && gjSegEnd > gjSegStart, 'T6 new code segment located');
+  const seg = _dataJs.slice(dataSegStart, dataSegEnd) + '\n' + src.slice(gjSegStart, gjSegEnd);
   assert(seg.indexOf('Math.random') < 0, 'T6 no Math.random in new segment');
   assert(seg.indexOf('let ') < 0 && seg.indexOf('const ') < 0, 'T6 no let/const');
   assert(seg.indexOf('=>') < 0, 'T6 no arrow');

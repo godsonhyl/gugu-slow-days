@@ -5,6 +5,8 @@ const path = require('path');
 const { withRootRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+const dataJs = fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
+const scanSrc = src + '\n' + dataJs;
 const texts = [];
 function makeCtx() {
   const noop = function () {};
@@ -166,7 +168,7 @@ assert(mileOnly.length >= 1, 'milestone queue still populates (filtered)');
 assert(typeof G.state.sceneAmbient === 'undefined' && typeof G.state.ambient === 'undefined', 'no ambient fields in state');
 assert(src.indexOf('sceneAmbientParams') < src.indexOf('function drawScene('), 'sceneAmbientParams defined before drawScene');
 // 不含 Math.random（本功能确定性）
-const ambBlock = src.slice(src.indexOf('// ---------- 氛围光影（round 31）'), src.indexOf('function drawScene(x, y, w, h, scene, t) {'));
+const ambBlock = scanSrc.slice(scanSrc.indexOf('// ---------- 氛围光影（round 31）'), scanSrc.indexOf('// ---------- 缓慢成长痕迹（round 39）'));
 assert(ambBlock.indexOf('Math.random') < 0, 'no Math.random in ambient block');
 assert(ambBlock.length > 400, 'ambient block present');
 

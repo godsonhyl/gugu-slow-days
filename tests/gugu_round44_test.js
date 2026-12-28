@@ -9,7 +9,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -291,10 +292,10 @@ function boot(opts) {
   assert(/ui\.moodBubble\s*=\s*b\s*=/.test(srcText), 'T9 moodBubble still single-object assignment');
   // bubble.t 仍只由 frame 衰减块管理（drawHomeMoodBubble 只更新 x/y，不重置 t）
   assert(srcText.indexOf('b.t = BUBBLE_LIFE') < 0 || srcText.indexOf('b.t = BUBBLE_LIFE') === srcText.indexOf('t: BUBBLE_LIFE'), 'T9 no stray b.t reset in drawHomeMoodBubble');
-  // ENERGY_BACK_LINES 接在 MOOD_BUBBLE_RESPOND 之后
-  var iResp = srcText.indexOf('var MOOD_BUBBLE_RESPOND');
-  var iBack = srcText.indexOf('var ENERGY_BACK_LINES');
-  var iInt = srcText.indexOf('var BUBBLE_INTERVAL');
+  // ENERGY_BACK_LINES 接在 MOOD_BUBBLE_RESPOND 之后（三表均在 src/data.js）
+  var iResp = _dataJs.indexOf('var MOOD_BUBBLE_RESPOND');
+  var iBack = _dataJs.indexOf('var ENERGY_BACK_LINES');
+  var iInt = _dataJs.indexOf('var BUBBLE_INTERVAL');
   assert(iResp > 0 && iBack > iResp && iInt > iBack, 'T9 ENERGY_BACK_LINES between MOOD_BUBBLE_RESPOND and BUBBLE_INTERVAL');
 }
 
