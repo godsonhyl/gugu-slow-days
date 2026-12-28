@@ -1257,6 +1257,51 @@ function diaryLatest() {
 }
 function openDiaryPanel() { closeOtherPanels(); ui.diaryScroll = 0; ui.panel = 'diary'; }
 function openMissedPanel() { closeOtherPanels(); ui.missedScroll = 0; ui.panel = 'missed'; }
+// ---------- 生活流水册（round 27）----------
+// 「把和它一起做过的小事，按天翻成一册」——纯派生、零新增存档字段。
+// 从 state.dayMarks（70 天窗口，{c,e,n,a}）/ state.dailyStats（14 天窗口分量）/
+// state.dailyAnswers / state.photos / state.letters 现有数据里推导出最近 12 天（含今天）。
+// 同天同设备一致（天气走 weatherOf、事件走 hashStr(day+'|book|0')、日记走 hashStr(day+'|diary|0')、
+// 时段场景走 hashStr(day+'|bookslot')）；不弹窗、不奖励菇币（收集随缘红线）。
+function lifeBookRows() {
+  var td = todayKey();
+  var rows = [];
+  for (var i = 0; i < 12; i++) {
+    var day = addDays(td, -i);
+    var mark = (state.dayMarks && state.dayMarks[day]) || null;
+    var st = (state.dailyStats && state.dailyStats[day]) || null;
+    var pets = st ? (st.pets || 0) : 0;
+    var notes = st ? (st.notes || 0) : 0;
+    var draws = st ? (st.draws || 0) : 0;
+    var photoN = 0;
+    if (Array.isArray(state.photos)) {
+      for (var pi = 0; pi < state.photos.length; pi++) {
+        if (state.photos[pi] && state.photos[pi].day === day) photoN++;
+      }
+    }
+    var letterN = 0;
+    if (Array.isArray(state.letters)) {
+      for (var li = 0; li < state.letters.length; li++) {
+        if (state.letters[li] && state.letters[li].d === day) letterN++;
+      }
+    }
+    var ans = !!(state.dailyAnswers && state.dailyAnswers[day]);
+    // 有互动 = 有 mark 且有 n，或当日 dailyStats 任意分量 >0，或答过题，或拍过照，或收/寄过信
+    var interact = !!((mark && (mark.n || 0) > 0) || pets > 0 || notes > 0 || draws > 0 || ans || photoN > 0 || letterN > 0);
+    var ev = LIFE_EVENTS[hashStr(day + '|book|0') % LIFE_EVENTS.length];
+    var ditem = DIARY_POOL[hashStr(day + '|diary|0') % DIARY_POOL.length];
+    var tm = termByMd(day.slice(5));
+    var weather = weatherOf(day);
+    rows.push({
+      day: day, mark: mark, label: dayLabel(day), weather: weather,
+      ev: ev, diary: ditem, termName: tm ? tm.name : null,
+      pets: pets, notes: notes, draws: draws, photos: photoN, letters: letterN, answered: ans,
+      state: i === 0 ? 'today' : (interact ? 'active' : 'quiet')
+    });
+  }
+  return rows;
+}
+function openLifeBookPanel() { closeOtherPanels(); ui.lifeBookScroll = 0; ui.panel = 'lifeBook'; }
 // 日期标签：12月24日 · 周四
 function dayLabel(dayKey) {
   var p = String(dayKey || todayKey()).split('-');
@@ -4214,6 +4259,7 @@ function shareTitle(kind, extra) {
   if (kind === 'calm') return cap.name + ' 的安静片刻，不赶时间也很好';
   if (kind === 'missed') return '我不在的 ' + (extra.n || 1) + ' 天，' + cap.name + ' 也有好好过日子';
   if (kind === 'await') return '我离开的 ' + (extra.n || 1) + ' 天，' + cap.name + ' 一直在等我';
+  if (kind === 'life') return '翻到 ' + dayLabel(extra.d || todayKey()) + ' · 和小菇的一页流水册';
   if (kind === 'daily') return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
   return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
 }
@@ -4747,6 +4793,7 @@ function shareCardApplyKind(spec, kind, extra, h) {
   if (shareCardKindReport(spec, kind, extra, h)) return;
   if (shareCardKindNest(spec, kind, extra, h)) return;
   if (shareCardKindPoster(spec, kind, extra, h)) return;
+  if (shareCardKindLife(spec, kind, extra, h)) return;
 }
 // 串门 / 回程 / 礼物
 function shareCardKindVisit(spec, kind, extra, h) {
@@ -5271,6 +5318,23 @@ function shareCardKindPoster(spec, kind, extra, h) {
     return true;
   }
   return false;
+}
+// 生活流水册（round 27）：按天翻一页「和它一起做过的小事」
+function shareCardKindLife(spec, kind, extra, h) {
+  var activeId = h.activeId, single = h.single;
+  if (kind !== 'life') return false;
+  var d = String((extra && extra.d) || todayKey());
+  var ev = LIFE_EVENTS[hashStr(d + '|book|0') % LIFE_EVENTS.length];
+  var wt = weatherOf(d);
+  var st = (state.dailyStats && state.dailyStats[d]) || null;
+  var pets = st ? (st.pets || 0) : 0;
+  spec.scene = SLOTS[hashStr(d + '|bookslot') % SLOTS.length].scene;
+  spec.tag = '我们的生活';
+  spec.title = dayLabel(d) + ' 的一天';
+  spec.sub = ev.title + ' · ' + ev.line;
+  spec.note = '摸了 ' + pets + ' 下 · ' + wt.g + ' ' + wt.name;
+  spec.caps = single(activeId);
+  return true;
 }
 var _shareCardCanvas = null;
 function renderOffscreen(w, h, drawFn) {
@@ -5835,7 +5899,9 @@ var ui = {
   moodBubble: null,
   // 上一拍冒过气泡的 beat（Math.floor(t/BUBBLE_INTERVAL)），用于守门「一拍只冒一次」，
   // 防止气泡 t 到 0 清空后同拍立刻重冒（会导致 bubble.t 被 drawHomeMoodBubble 重置永不清空）
-  lastBubbleBeat: -1
+  lastBubbleBeat: -1,
+  // 生活流水册滚动量（round 27）：面板内拖动，不进存档
+  lifeBookScroll: 0
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -8318,6 +8384,8 @@ function drawDiaryPanel(t) {
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
   drawOverlayTitle('它的今天 · 日记', '不用打扰，它自己慢慢过完这一天', cardY + 28);
+  // 生活流水册入口（round 27）：标题行右侧一枚小按钮，不挤占既有按钮/行/scroll/关闭
+  drawButton(223, cardY + 16, 120, 24, '✦ 我们的日子', '#F4F8EC', '#597A5C', 10, function () { openLifeBookPanel(); });
   var top = cardY + 64;
   var viewH = cardH - 64 - 100;
   var rowH = 62, contentH = entries.length * rowH;
@@ -8349,6 +8417,87 @@ function drawDiaryPanel(t) {
     });
   }
   drawButton(44, cardY + cardH - 54, 138, 30, '✦ 晒今天的日记', '#F8E9E1', '#B06D5F', 11, function () { doShare('diary'); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
+// ---------- 生活流水册面板（round 27）----------
+// 行分两类：active/today = 有互动痕迹的一天（日期 + 小菇 + 事件/日记 + meta）；
+// quiet = 这一天没遇见（窄分隔条，随缘）。全部数据派生自现有存档字段，零新增。
+function drawLifeBookPanel(t) {
+  var rows = lifeBookRows();
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('我们的日子 · 流水册', '把一起做过的小事，按天收起来', cardY + 28);
+  var top = cardY + 64;
+  var viewH = cardH - 64 - 100;
+  var rowH = 74, quietH = 30;
+  var contentH = 0;
+  for (var ri = 0; ri < rows.length; ri++) contentH += rows[ri].state === 'quiet' ? quietH : rowH;
+  ui.lifeBookScroll = clamp(ui.lifeBookScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  var ry = top - ui.lifeBookScroll;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var h = r.state === 'quiet' ? quietH : rowH;
+    if (ry + h >= top - 2 && ry <= top + viewH + 2) {
+      if (r.state === 'quiet') {
+        // 擦肩而过的一天：窄分隔条
+        fillRR(60, ry + 4, 255, 22, 11, '#F3EEE6', '#EFE3C6', 1);
+        text(fitText(r.day.slice(5).replace('-', '/') + ' —— 这一天擦肩而过', 220, 9.5), 64, ry + 19, 9.5, '#B9AC9E', 'left');
+      } else {
+        fillRR(40, ry, 287, h - 6, 12, '#FBF4E8', '#EFE3C6', 1);
+        // 左侧小菇（mark.c 缺失时兜底当前帽）
+        var cap = capById((r.mark && r.mark.c) || state.active || 'blue');
+        drawMushroom(64, ry + 40, 0.34, cap, t, wearOpts({ mood: 'happy' }));
+        // 左列日期短标签在卡内避开小菇；行内容从 100px 起
+        var dayShort = r.day.slice(5).replace('-', '/');
+        var wk = weekName(new Date(parseInt(r.day.slice(0, 4), 10), parseInt(r.day.slice(5, 7), 10) - 1, parseInt(r.day.slice(8, 10), 10)));
+        text(fitText(dayShort + ' · ' + wk, 44, 9), 88, ry + 60, 9, C.line, 'left');
+        text(fitText((r.ev && r.ev.title) || '', 196, 11), 100, ry + 18, 11, C.ink, 'left', 'bold');
+        text(fitText((r.diary && r.diary.title) || '', 196, 9), 100, ry + 34, 9, C.ink2, 'left');
+        // meta 行：有才显示，用 · 连接
+        var metas = [];
+        if (r.pets > 0) metas.push('摸了 ' + r.pets + ' 下');
+        if (r.notes > 0) metas.push('写了 ' + r.notes + ' 张');
+        if (r.photos > 0) metas.push('合了 ' + r.photos + ' 张影');
+        metas.push(r.weather.g + ' ' + r.weather.name);
+        var meta = metas.join(' · ');
+        text(fitText(meta, 200, 8.5), 100, ry + 52, 8.5, '#9A8A76', 'left');
+        // 节气徽章 / 信件徽章 / 今天标记
+        var bx2 = 330;
+        if (r.letters > 0) {
+          text('✉', bx2, ry + 18, 10, '#B06D5F', 'right', 'bold');
+          bx2 -= 16;
+        }
+        if (r.termName) {
+          ctx.font = 'bold 8.5px ' + FONT;
+          var tw = ctx.measureText(r.termName).width + 12;
+          fillRR(bx2 - tw, ry + 8, tw, 16, 8, '#FFF3DC', '#F0DFC0', 1);
+          text(r.termName, bx2 - 6, ry + 20, 8.5, '#8A6A3C', 'right', 'bold');
+          bx2 -= tw + 4;
+        }
+        if (r.state === 'today') {
+          text('今天', 322, ry + 52, 8.5, '#B06D5F', 'right', 'bold');
+        }
+      }
+    }
+    ry += h;
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.lifeBookScroll = clamp(ui.lifeBookScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  // footer：晒最新一个 active 行的那天
+  var shareDay = todayKey();
+  for (var si = 0; si < rows.length; si++) {
+    if (rows[si].state !== 'quiet') { shareDay = rows[si].day; break; }
+  }
+  drawButton(44, cardY + cardH - 54, 138, 30, '✦ 晒我们的日子', '#F4F8EC', '#597A5C', 11, function () { doShare('life', { d: shareDay }); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
@@ -10348,6 +10497,7 @@ function drawPanels(t) {
   else if (ui.panel === 'wardrobe') drawWardrobePanel(t);
   else if (ui.panel === 'redeem') drawRedeemPanel(t);
   else if (ui.panel === 'awaitNote') drawAwaitNotePanel(t);
+  else if (ui.panel === 'lifeBook') drawLifeBookPanel(t);
   else closeOtherPanels();
 }
 
@@ -10664,6 +10814,9 @@ function friendSceneHint(scene, capId, q) {
   if (scene === 'calm') {
     var clm = CALM_LINES[hashStr('calm|' + todayKey() + '|' + cap.id) % CALM_LINES.length];
     return { kind: 'note', cap: cap.id, title: '朋友送来一刻安静时光\n「' + clm + '」' };
+  }
+  if (scene === 'life') {
+    return { kind: 'note', cap: cap.id, title: '朋友翻出了 TA 和小菇的日子册\n去「它的日记」翻翻你们的' };
   }
   if (scene === 'missed') {
     return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 在 TA 不在的 ' + (qVal(q, 'n') || '几') + ' 天里，也有好好过日子\n去首页陪陪你的小菇吧' };
