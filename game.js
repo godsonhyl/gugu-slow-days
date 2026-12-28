@@ -1917,7 +1917,8 @@ function bondLevelIdx(n) {
   return idx;
 }
 function wearOpts(extra) {
-  var o = { grow: bondLevelIdx(state.petCount || 0), scarf: daysTogether() >= 7, bow: (state.streak || 0) >= 3 };
+  var o = { grow: bondLevelIdx(state.petCount || 0), scarf: daysTogether() >= 7, bow: (state.streak || 0) >= 3,
+    growth: capGrowthTier(), season: seasonOfMonth(new Date().getMonth() + 1) };
   extra = extra || {};
   for (var k in extra) o[k] = extra[k];
   return o;
@@ -7089,6 +7090,69 @@ function drawScene(x, y, w, h, scene, t) {
   }
 }
 
+// ---------- 缓慢成长痕迹（round 39）----------
+// 伞盖斑点/纹路随相伴天数慢慢长出来（4 档，0 档没痕迹），再叠一枚当季小点。
+// 坐标与 drawMushroom 原有斑点同一局部坐标系（已 translate 到蘑菇中心、已 scale）：
+// 每项 [x, y, rx, ry, alpha]，全部落在伞盖范围内（x ∈ [-50,50]，y ∈ [-74,-10]）。
+var CAP_GROWTH_MARKS = [
+  [],
+  [[14, -46, 2.6, 2.1, 0.75], [-16, -44, 2.2, 1.8, 0.7]],
+  [[14, -46, 2.6, 2.1, 0.75], [-16, -44, 2.2, 1.8, 0.7], [-30, -50, 2.0, 1.6, 0.7], [32, -26, 2.4, 2.0, 0.72]],
+  [[14, -46, 2.6, 2.1, 0.75], [-16, -44, 2.2, 1.8, 0.7], [-30, -50, 2.0, 1.6, 0.7], [32, -26, 2.4, 2.0, 0.72], [-8, -22, 1.8, 1.5, 0.68], [0, -62, 2.0, 1.6, 0.65]]
+];
+// 当季小点：index = seasonOfMonth(mon)（0 春 / 1 夏 / 2 秋 / 3 冬）
+var CAP_SEASON_FLECK = [
+  { x: -42, y: -40, r: 2.4, color: '#F6CDD0' },
+  { x: 38, y: -50, r: 2.2, color: '#9DC99B' },
+  { x: 44, y: -34, r: 2.4, color: '#E8B75B' },
+  { x: -6, y: -64, r: 2.0, color: '#FFFFFF' }
+];
+// 相伴天数 → 成长档位：<7 天 0 档（没痕迹）/ <30 天 1 档 / <100 天 2 档 / ≥100 天 3 档
+function capGrowthTier(days) {
+  var d = (days === undefined) ? daysTogether() : days;
+  if (typeof d !== 'number' || isNaN(d) || d < 0) return 0;
+  if (d < 7) return 0;
+  if (d < 30) return 1;
+  if (d < 100) return 2;
+  return 3;
+}
+// 画成长痕迹（在原有斑点之后、同一局部坐标系内；opts.growth 未传/0 时不会调用 → 旧调用零变化）
+function drawMushroomGrowthMarks(tier, spotColor) {
+  var marks = CAP_GROWTH_MARKS[tier];
+  if (!marks || !marks.length) return;
+  var col = spotColor || '#FFF5E6';
+  ctx.save();
+  for (var i = 0; i < marks.length; i++) {
+    var m = marks[i];
+    ctx.globalAlpha = (typeof m[4] === 'number') ? m[4] : 0.75;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(m[0], m[1], m[2], m[3], 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    // 浅纹路：每个斑点外再描一圈细弧线
+    ctx.globalAlpha = 0.42;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(m[0], m[1], m[2] + 1.6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+// 画当季小点（同一局部坐标系内；opts.season 未传时不会调用）
+function drawMushroomSeasonFleck(season) {
+  var idx = clamp(season, 0, CAP_SEASON_FLECK.length - 1);
+  var f = CAP_SEASON_FLECK[idx];
+  if (!f) return;
+  ctx.save();
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = f.color;
+  ctx.beginPath();
+  ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 // ---------- 蘑菇绘制 ----------
 function drawMushroom(cx, cy, s, cap, t, opts) {
   opts = opts || {};
@@ -7275,6 +7339,9 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   for (var j = 0; j < spots.length; j++) {
     ctx.beginPath(); ctx.ellipse(spots[j][0], spots[j][1], spots[j][2], spots[j][2] * 0.8, 0.2, 0, Math.PI * 2); ctx.fill();
   }
+  // 缓慢成长痕迹（round 39）：伞盖斑点/纹路随相伴天数长出来 + 当季小点；未传 growth/season 零变化
+  if (typeof opts.growth === 'number' && opts.growth >= 1) drawMushroomGrowthMarks(opts.growth, cap.spot);
+  if (typeof opts.season === 'number') drawMushroomSeasonFleck(opts.season);
 
   // 眼睛
   var eyeOX = 0, eyeOY = 0, eyeS = 1;
