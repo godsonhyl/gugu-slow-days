@@ -914,6 +914,36 @@ var NIGHT_REPLIES = [
   '把今天的好心情折好，晚安',
   '小菇也说晚安，明天一起慢慢来'
 ];
+// 晨睡仪式（round 54）：早安胶囊的清晨软句（≤22 字），按 hashStr('dawn|'+td) 确定，同天同设备一致。
+var DAWN_LINES = [
+  '窗外的鸟叫得很轻，你也慢慢醒',
+  '今天的第一口阳光是甜的',
+  '昨天叠好的心事，今天轻了一点',
+  '被窝外凉凉的，热水在等你',
+  '眼睛睁开一条缝，世界还软着',
+  '昨晚盖好的月亮，早上还亮在枕头边',
+  '把被子蹬开的脚丫，又凉快又暖',
+  '今天的早餐要慢慢吃，别赶'
+];
+// 小菇的清晨祝福（≤18 字），寄晚安卡时按"明天"确定性选好，随早安胶囊一起交付。
+var DAWN_BLESSES = [
+  '愿今天的你比昨天多喝一口温水',
+  '愿第一个念头是软的',
+  '愿今天遇见一件小小的好事',
+  '愿起步慢一点，路稳一点',
+  '愿今天的烦恼都小一号',
+  '愿有个瞬间让你想笑一下'
+];
+// 夜 slot（si=7 安眠时光）台词条专属句（≤16 字）：深夜偶拍优先于通用奇数拍 idle，
+// 却仍让位于情绪事件偶拍 / 节气·节日偶拍（见 drawHome 台词条优先级链）。全 hashStr 确定性。
+var NIGHT_SLOT_LINES = [
+  '小被子盖好，星星也睡了',
+  '夜很静，只有帽尖在轻轻动',
+  '把今天叠好，放在枕头边',
+  '月光也躺下来休息了',
+  '梦在帽子里发小小的芽',
+  '夜风路过，替你掖了掖被角'
+];
 
 // 好友称号徽章：根据收集和互动自动点亮
 var TITLES = [
@@ -3706,6 +3736,13 @@ function sendNightCard() {
   doShare('night', { msg: msg, cap: state.active || 'blue', lid: newId('nt') });
   closeOtherPanels();
   showToast('晚安卡寄出去啦，愿朋友做个好梦');
+  // 晨睡仪式（round 54）：寄晚安卡时顺手封一封本地早安胶囊，明早拆（只在寄卡时写，不寄不弹）。
+  state.dawnCap = {
+    d: nextDay(todayKey()),
+    msg: msg,
+    bless: dawnBlessFor(nextDay(todayKey()))
+  };
+  save();
   requestComeback();
 }
 // 情绪收纳（round 34）：把烦心事写进帽子，次日早上小菇回一句软话（私密、不分享）。
@@ -3783,6 +3820,20 @@ function receiveMorning(q) {
   ui.tab = 'home';
   ui.panel = 'incoming';
   showToast(isNew ? '收到一封早安回信，明天早上送到你手上' : '这封早安回信之前已经收过啦');
+}
+// ---------- 晨睡仪式（round 54）：早安胶囊 ----------
+// 寄晚安卡时顺手封一封本地「早安胶囊」：d=明天、msg=今晚的晚安句、bless=明天的祝福。
+// 次日 dailyRefresh 到期交付一张 milestone 卡（kind 'dawn'），交付后清空——一天只一封。
+// 纯本地、不依赖社交（社交早安回信走 state.mornings 独立通道，互不影响）；全 hashStr 确定性。
+function dawnLineFor(td) {
+  return DAWN_LINES[hashStr('dawn|' + (td || todayKey())) % DAWN_LINES.length];
+}
+function dawnBlessFor(td) {
+  return DAWN_BLESSES[hashStr('dawnbless|' + (td || todayKey())) % DAWN_BLESSES.length];
+}
+// 夜 slot 台词条选句（si=7 偶拍）：同天同两拍窗一致。
+function nightSlotLine(td, beat) {
+  return NIGHT_SLOT_LINES[hashStr('nightslot|' + (td || todayKey()) + '|' + Math.floor(beat / 2)) % NIGHT_SLOT_LINES.length];
 }
 
 // ---------- 一起看日落 ----------
@@ -5217,7 +5268,9 @@ var state = {
   numVol: 1,
   energyNotes: [],
   garden: [],
-  decoUsed: {}
+  decoUsed: {},
+  // 晨睡仪式（round 54）：本地早安胶囊 {d 要拆的日期, msg 今晚的晚安句, bless 明天的祝福}，交付后清空。
+  dawnCap: null
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -5435,6 +5488,14 @@ else {
   }
   state.decoUsed = _duKeep;
 }
+// 晨睡仪式（round 54）归一化：早安胶囊非对象 / d 非日期 / msg、bless 非法字符串 → null（脏数据直接丢弃）。
+if (state.dawnCap && typeof state.dawnCap === 'object' && !Array.isArray(state.dawnCap)) {
+  var _dc = state.dawnCap;
+  if (typeof _dc.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(_dc.d)) state.dawnCap = null;
+  else if (typeof _dc.msg !== 'string' || !_dc.msg) state.dawnCap = null;
+  else if (typeof _dc.bless !== 'string' || !_dc.bless) state.dawnCap = null;
+  else state.dawnCap = { d: _dc.d, msg: _dc.msg.slice(0, 40), bless: _dc.bless.slice(0, 24) };
+} else state.dawnCap = null;
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -5506,6 +5567,8 @@ function shareTitle(kind, extra) {
   if (kind === 'comicNext') return '我帮你的小剧场接了下一格：' + String(extra.next || '').slice(0, 20);
   if (kind === 'night') return '晚安：' + String(extra.msg || '今天辛苦啦').slice(0, 24);
   if (kind === 'morning') return '早安回信：' + String(extra.msg || '新的一天慢慢来').slice(0, 24);
+  // 晨睡仪式（round 54）：早安胶囊分享标题
+  if (kind === 'dawn') return '早安 · ' + String(extra.bless || '愿今天慢慢来').slice(0, 24);
   if (kind === 'sunset') return '一起来看今天的橘子日落吧，坐一会儿就好';
   if (kind === 'sunsetJoin') return '我陪你看了日落，今天的天空真好看';
   if (kind === 'month') return '我的 ' + String(extra.m || '').slice(5).replace('-', ' ') + ' 月慢日子手账';
@@ -5896,8 +5959,8 @@ function drawQR(x, y, size, text, color) {
   return true;
 }
 // 二维码内的紧凑分享口令：GUGU1:scene=...&cap=...&d=...（总量控制在 96 字节内，二维码最多 version 5，保证小尺寸可扫）
-var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc', 'n', 'k'];
-var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1 };
+var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc', 'n', 'k', 'bless'];
+var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1, bless: 1 };
 function qrShareQuery(kind, extra, fullQuery) {
   extra = extra || {};
   var prefix = 'GUGU1:';
@@ -6098,6 +6161,7 @@ function shareCardApplyKind(spec, kind, extra, h) {
   if (shareCardKindPoster(spec, kind, extra, h)) return;
   if (shareCardKindWeather(spec, kind, extra, h)) return;
   if (shareCardKindLife(spec, kind, extra, h)) return;
+  if (shareCardKindDawn(spec, kind, extra, h)) return;
 }
 // 天气收藏册（round 29）
 function shareCardKindWeather(spec, kind, extra, h) {
@@ -6660,6 +6724,18 @@ function shareCardKindLife(spec, kind, extra, h) {
   spec.caps = single(activeId);
   return true;
 }
+// 晨睡仪式（round 54）：早安胶囊分享卡（kind 'dawn'）——清晨场景 + 单菇 + 祝福/晚安句
+function shareCardKindDawn(spec, kind, extra, h) {
+  if (kind !== 'dawn') return false;
+  var activeId = h.activeId, single = h.single;
+  spec.scene = 'morning';
+  spec.tag = '早安胶囊';
+  spec.title = String(extra.bless || '愿今天慢慢来').slice(0, 24);
+  spec.sub = String(extra.msg || '昨晚的晚安，今早还温着').slice(0, 24);
+  spec.note = dawnLineFor(todayKey());
+  spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+  return true;
+}
 var _shareCardCanvas = null;
 function renderOffscreen(w, h, drawFn) {
   if (IS_SHELL) return '';
@@ -7184,6 +7260,14 @@ function dailyRefresh() {
         if (!mr.read) keepM.push(mr);
       }
       state.mornings = keepM.slice(0, 12);
+    }
+    // 晨睡仪式（round 54）：本地早安胶囊到期交付（mornings 块之后、nightEgg 之前）。
+    // 到期当天弹一张 kind 'dawn' 里程碑卡；tipOnce 去重 + 交付后清空，一天只一封、一次。
+    // 用字符串日期比较 d <= td（同 mornings 的 mr.day <= td 写法）：未来日期不交付，今天/过去到期才交付。
+    if (state.dawnCap && state.dawnCap.d && state.dawnCap.d <= td && tipOnce('dawnCap:' + td)) {
+      pushMoment('早安 · ' + state.dawnCap.bless, state.dawnCap.msg + ' — ' + dawnLineFor(td), state.active || 'blue', 'dawn', { msg: state.dawnCap.msg, lid: 'dawn_' + td, bless: state.dawnCap.bless });
+      state.dawnCap = null;
+      save();
     }
     syncTitles();
     save();
@@ -8571,6 +8655,9 @@ function drawHome(t) {
     // 节日加深（round 51）：节日偶数拍优先用 HOLIDAY_LINES 专属句，非节日日/无该 md 走通用 termCompanyLine 不变。
     else if (tmNow && isHoliday(tmNow) && beat % 2 === 0) line = (HOLIDAY_LINES[tmNow.md] || [termCompanyLine(tmNow)])[hashStr('holiday|' + todayKey() + '|' + Math.floor(beat / 2)) % (HOLIDAY_LINES[tmNow.md] ? HOLIDAY_LINES[tmNow.md].length : 1)];
     else if (tmNow && beat % 2 === 0) line = termCompanyLine(tmNow);
+    // 晨睡仪式（round 54）：夜 slot（si=7）偶拍用安眠专属句，仍让位于情绪事件/节气偶拍；
+    // 优先于通用天气句与奇数拍 idle。非 si=7 逐字节不变。
+    else if (si === 7 && beat % 2 === 0) line = nightSlotLine(todayKey(), beat);
     else if (wl) line = wl;
     else if (moodState.ev) line = idleAct.text;
     else if (beat % 2 === 1) line = idleAct.text;
@@ -13630,7 +13717,7 @@ function triggerEaster(pose, x, y) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.k || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || '', q.ly || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.k || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || '', q.ly || '', q.bless || ''].join('|');
 }
 function friendSceneHint(scene, capId, q) {
   var cap = capById(gapCapFallback(capId));
@@ -13673,6 +13760,9 @@ function friendSceneHint(scene, capId, q) {
   }
   if (scene === 'await') {
     return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 在 TA 离开的 ' + (qVal(q, 'n') || '几') + ' 天里，一直在等 TA 回来\n回家看看你门口的小纸条吧' };
+  }
+  if (scene === 'dawn') {
+    return { kind: 'note', cap: cap.id, title: '朋友收到了一封早安胶囊\n今天也慢慢醒来吧' };
   }
   if (scene === 'weather') {
     var wRecv = weatherById(qVal(q, 'k')) || todayWeather();
@@ -13746,6 +13836,11 @@ function handleLaunchQuery(q) {
     receiveComicNext(q);
   } else if (scene === 'night') {
     receiveNightCard(q);
+  } else if (scene === 'dawn') {
+    // 晨睡仪式（round 54）：收到朋友的早安胶囊 → 落一张 incoming note 卡（纯展示，不发回）
+    ui.tab = 'home';
+    ui.incoming = friendSceneHint('dawn', capId, q);
+    ui.panel = 'incoming';
   } else if (scene === 'morning') {
     receiveMorning(q);
   } else if (scene === 'sunset') {
