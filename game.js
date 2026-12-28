@@ -155,6 +155,24 @@ var REPLY_POOL = [
   '我也想你了，不过我不着急，日子还长。'
 ];
 
+// ---------- 回信接上下文（round 26）----------
+// 兜底回信会带上「今天天气」或「昨天的小事」一句，让对话有连贯感。
+// 同天同原文同设备一致（hashStr 派生）；不带上下文时与历史版本逐字一致。
+// 每天气 3 句 ≤18 字；口吻前缀（capReplyPrefix）仍保留在最前。
+var WEATHER_REPLY_LINES = {
+  sunny: ['今天的阳光软软的，晒得帽尖暖烘烘', '晴天里它把小被子拿出去晒了晒', '阳光落在手心，暖得刚刚好'],
+  cloud: ['云朵懒懒的，它也跟着慢了半拍', '天阴一点点，正好发一会儿呆', '云飘得很慢，像在陪你想事情'],
+  rain:  ['今天的雨把屋檐敲得噼啪响', '它搬了把小椅子在窗边听雨', '雨声轻轻的，把日子洗得干净'],
+  fog:   ['雾蒙蒙的，它贴着熟悉的东西走', '雾里看不清远处，就先看看脚下', '起雾啦，慢一点也没关系']
+};
+// 昨天小事引导句：T 占位会被替换成昨天某条日记的 title
+var YESTERDAY_REPLY_LINES = [
+  '昨天它偷偷T了',
+  '昨天它T的样子好乖',
+  '想起昨天它T，就软软的',
+  '昨天它还在T呢，慢慢来'
+];
+
 var PET_LINES = [
   '帽尖轻轻晃了一下～',
   '它眯起眼睛，好像在笑',
@@ -7323,12 +7341,41 @@ function drawBlind(t) {
 }
 
 // ---------- 便签墙 ----------
+// 回信：关键词分支（吃/雨/累/晚安）逐字节保留，兜底分支接上下文（round 26）。
+// 兜底组装：capReplyPrefix(msg) + (上下文句 + '，')? + REPLY_POOL[seed % len]
+// 带不带上下文、带哪句、昨天哪条 diary，全部 hashStr 派生，同天同文同设备一致；
+// 当 hashStr('replyCtx|...') % 4 === 3 时不带上下文，与历史版本逐字节一致。
+function replyContextLine(td, msg) {
+  try {
+    var pick = hashStr('replyCtx|' + td + '|' + (msg || '')) % 4;
+    if (pick === 3) return '';
+    if (pick === 0) {
+      // 今天天气一句
+      var wt = todayWeather();
+      var lines = WEATHER_REPLY_LINES[wt && wt.k];
+      if (!lines || !lines.length) return '';
+      return lines[hashStr('replyWt|' + td + '|' + (msg || '')) % lines.length];
+    }
+    // 昨天的小事一句
+    var y = addDays(td, -1);
+    var es = diaryEntries(y);
+    if (!es || !es.length) return '';
+    var si = hashStr('replyYest|' + td + '|' + (msg || '')) % es.length;
+    var title = es[si] && es[si].title;
+    if (!title) return '';
+    var yl = YESTERDAY_REPLY_LINES[hashStr('replyYest2|' + td + '|' + (msg || '')) % YESTERDAY_REPLY_LINES.length];
+    if (!yl) return '';
+    return yl.replace('T', title);
+  } catch (e) { return ''; }
+}
 function replyFor(msg) {
   if (msg.indexOf('吃') >= 0 || msg.indexOf('饼干') >= 0) return capReplyPrefix() + '分我一小口好不好？我会慢慢嚼，不急。';
   if (msg.indexOf('雨') >= 0 || msg.indexOf('天') >= 0) return capReplyPrefix() + '我把小伞放在门边了，晴天雨天都等你。';
   if (msg.indexOf('累') >= 0 || msg.indexOf('抱') >= 0) return capReplyPrefix() + '那就靠一会儿吧，我不说话，陪着你就好。';
   if (msg.indexOf('晚安') >= 0) return capReplyPrefix() + '晚安呀，我把星星叠好放在你枕边了。';
   var seed = hashStr(msg + todayKey());
+  var ctx = replyContextLine(todayKey(), msg);
+  if (ctx) return capReplyPrefix(msg) + ctx + '，' + REPLY_POOL[seed % REPLY_POOL.length];
   return capReplyPrefix(msg) + REPLY_POOL[seed % REPLY_POOL.length];
 }
 // 回信前缀：按当前小菇口吻 + 当天 + 原文确定性取；兜底 blue
