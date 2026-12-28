@@ -141,6 +141,43 @@ var SIT_LINES = [
   '就用这个姿势待一会儿'
 ];
 
+// 发呆模式（round 33）：12 秒一轮的呼吸引导节律——吸 4s / 停 2s / 呼 4s / 停 2s。
+// zenPhaseR(p) 是显式四段线性插值：p ∈ [0,1] 对应一轮 12 秒里的相位，
+//   0..1/6（吸 4s 占 4/12=1/3 的一半？这里定 0..1/6 为吸气段，1/6..1/3 保持，1/3..2/3 呼气，2/3..1 保持）
+// 半径在 60..100 之间。纯函数、确定性、可单测；不读 t/w/h/state。
+function zenPhaseR(p) {
+  if (p < 0) p = 0; else if (p > 1) p = 1;
+  // 吸气段 0 .. 1/6：半径 60 → 100
+  if (p < 1 / 6) return 60 + 40 * (p * 6);
+  // 保持段 1/6 .. 1/3：半径 100
+  if (p < 1 / 3) return 100;
+  // 呼气段 1/3 .. 2/3：半径 100 → 60
+  if (p < 2 / 3) return 100 - 40 * ((p - 1 / 3) * 3);
+  // 尾保持段 2/3 .. 1：半径 60
+  return 60;
+}
+// 呼吸段位文案：按相位返回当前段名（吸 / 停 / 呼 / 停），用于引导字切换
+function zenPhaseLabel(p) {
+  if (p < 0) p = 0; else if (p > 1) p = 1;
+  if (p < 1 / 6) return '吸——';
+  if (p < 1 / 3) return '停一停';
+  if (p < 2 / 3) return '呼——';
+  return '就这样';
+}
+// 发呆底色：按时段 slot 的 mKey 取一抹沉静色（写死表，确定不移）
+var ZEN_BG = {
+  sleepy:   'rgba(90,110,140,0.5)',
+  calm:     'rgba(120,140,150,0.45)',
+  curious:  'rgba(150,160,130,0.4)',
+  happy:    'rgba(140,120,110,0.4)',
+  excited:  'rgba(140,120,110,0.4)'
+};
+function zenBgColor() {
+  var si = slotIndex(new Date().getHours());
+  var mk = (SLOTS[si] && SLOTS[si].mKey) || 'calm';
+  return ZEN_BG[mk] || ZEN_BG.calm;
+}
+
 var QUICK_NOTES = [
   '今天也要慢慢来呀',
   '午饭吃了什么？',
@@ -6267,7 +6304,11 @@ var ui = {
   // 防止气泡 t 到 0 清空后同拍立刻重冒（会导致 bubble.t 被 drawHomeMoodBubble 重置永不清空）
   lastBubbleBeat: -1,
   // 生活流水册滚动量（round 27）：面板内拖动，不进存档
-  lifeBookScroll: 0
+  lifeBookScroll: 0,
+  // 发呆模式（round 33）：zenStart 为面板打开时刻 Date.now()，zenT 每帧由差值算秒；
+  // 不进 frame 衰减块、不进 state、不进 todaySnapshot。
+  zenStart: 0,
+  zenT: 0
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -7654,6 +7695,11 @@ function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
   fillRR(250, ty + 10, 95, 20, 10, 'rgba(255,253,249,0.92)');
   text('✎ 它的日记', 297, ty + 20, 10, '#7A6353', 'center', 'bold');
   addHot(250, ty + 10, 95, 20, function () { openDiaryPanel(); });
+  // 发呆模式入口（round 33）：chip 行下方第二行（y=ty+34），与上方 missed/日记 chip、
+  // 下方时间轴圆点行（ty+62）都不重叠；样式与相邻 chip 一致。
+  fillRR(28, ty + 34, 104, 18, 9, 'rgba(255,253,249,0.92)', '#EADCC8', 1);
+  text('☁ 发呆一会儿', 80, ty + 43, 9, '#7A6353', 'center', 'bold');
+  addHot(28, ty + 34, 104, 18, function () { openZenPanel(); });
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(38, ty + 62); ctx.lineTo(337, ty + 62); ctx.stroke();
   for (var i = 0; i < SLOTS.length; i++) {
@@ -9714,6 +9760,57 @@ function drawSignPanel(t) {
   drawOverlayClose(cardY + 320, function () { closeOtherPanels(); });
 }
 
+// ---------- 发呆模式（round 33）----------
+// 一个全屏沉浸的"和小菇一起慢慢呼吸"的几分钟小空间。低打扰、无奖励、无红点、无倒计时逼迫。
+// 不进 frame 衰减块：每帧用 Date.now() - ui.zenStart 算 ui.zenT（秒），呼吸节律固定 12 秒一轮。
+function openZenPanel() { closeOtherPanels(); ui.zenStart = Date.now(); ui.zenT = 0; ui.panel = 'zen'; playSfx('close'); }
+function closeZenPanel() { closeOtherPanels(); playSfx('close'); showToast('和你待的这一会儿，很好'); }
+function drawZenPanel(t) {
+  // 计时由 Date.now 差值推进（不依赖 frame 的 dt 衰减块）
+  ui.zenT = (Date.now() - (ui.zenStart || Date.now())) / 1000;
+  var phase = (ui.zenT % 12) / 12;
+  var r = zenPhaseR(phase);
+  var label = zenPhaseLabel(phase);
+  var cy = H / 2 + 10;
+  // 全屏阻塞热点（面板惯例）：阻断下层穿透
+  addHot(0, -TOP, W, H + TOP + BOT, function () {});
+  drawDim(0.55);
+  // 沉静底色（按时段取一抹）
+  ctx.save();
+  ctx.fillStyle = zenBgColor();
+  ctx.fillRect(0, -TOP, W, H + TOP + BOT);
+  ctx.restore();
+  // 外圈淡晕
+  ctx.fillStyle = 'rgba(240,166,190,0.05)';
+  ctx.beginPath(); ctx.arc(187, cy, r * 1.35, 0, Math.PI * 2); ctx.fill();
+  // 主呼吸圈
+  ctx.fillStyle = 'rgba(240,166,190,0.12)';
+  ctx.beginPath(); ctx.arc(187, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(240,166,190,0.85)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(187, cy, r, 0, Math.PI * 2); ctx.stroke();
+  // 呼吸引导字
+  text(label, 187, cy - r - 26, 13, '#F4E9E4', 'center', 'bold');
+  // 小菇坐在圈心：随呼吸圈轻轻起落（在 drawMushroom 前用 ctx.save/translate，不进 drawMushroom）
+  var bob = Math.sin(phase * Math.PI * 2) * 4;
+  ctx.save();
+  ctx.translate(0, -bob);
+  drawMushroom(187, cy + 34, 0.5, capById(state.active || 'blue'), t, { mood: 'calm' });
+  ctx.restore();
+  // 底部软计时（不倒计时、不催促）：已一起待了 N 分 M 秒 + 当天天气/节气
+  var sec = Math.floor(ui.zenT);
+  var mm = Math.floor(sec / 60);
+  var ss = sec % 60;
+  text('已一起待了 ' + mm + ' 分 ' + ss + ' 秒', 187, H - 96, 11, '#E8DCE4', 'center');
+  var wt = todayWeather();
+  var line = wt.g + ' ' + wt.name;
+  var tm = termFor();
+  if (tm) line += ' · ❋ ' + tm.name;
+  text(line, 187, H - 78, 10, '#D8CCDA', 'center');
+  // 退出
+  drawButton(120, H - 56, 135, 34, '回来啦', '#EFE4D6', C.ink, 12, function () { closeZenPanel(); });
+  drawOverlayClose(H - 36, function () { closeZenPanel(); });
+}
+
 function drawMatesPanel(t) {
   var cardH = Math.min(470, Math.max(360, H - navH - 96));
   var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
@@ -9969,6 +10066,8 @@ function drawNightPanel(t) {
   drawDim(0.36);
   drawCardBox(28, cardY, 319, cardH);
   drawOverlayTitle('晚安卡', '睡前给朋友留一句晚安，明早收到早安回信', cardY + 28);  drawScene(54, cardY + 58, 267, 104, 'night', t);
+  // 发呆模式入口（round 33）：场景区左上角一枚小角标，不盖小菇（center 187）也不影响下方文案区。
+  drawButton(54, cardY + 64, 92, 18, '☁ 发呆一会儿', '#F4F8EC', '#597A5C', 8.5, function () { openZenPanel(); });
   drawMushroom(187, cardY + 124, 0.44, capById(state.active || 'blue'), t, { mood: 'sleepy', prop: 'blanket' });
   fillRR(48, cardY + 174, 279, 46, 14, '#F3F0FA', '#DDD7EE', 1);
   drawTextLines(ui.nightMsg || NIGHT_LINES[0], 187, cardY + 197, 255, 10.5, '#5E567F', 14, 'center');
@@ -11060,6 +11159,7 @@ function drawPanels(t) {
   else if (ui.panel === 'weatherBook') drawWeatherBookPanel(t);
   else if (ui.panel === 'lastYear') drawLastYearPanel(t);
   else if (ui.panel === 'lifeBook') drawLifeBookPanel(t);
+  else if (ui.panel === 'zen') drawZenPanel(t);
   else closeOtherPanels();
 }
 
