@@ -145,6 +145,7 @@ var SIT_LINES = [
 // 台词按 hashStr('break|'+todayKey()) 当天确定，同一台设备全天同一句。
 var SESS_IDLE_RESET = 300;      // 秒：静置超过这个时长就重置这一段的互动计数
 var SESS_BREAK_THRESHOLD = 40;  // 一次连续坐姿里的互动次数阈值，到了轻劝一次
+var _sessDay = '';              // 运行态：sess 块上次记到的日期键；跨天后靠它重置 sessActs/sessBreakTold/sessLastTotals
 var BREAK_LINES = [
   '我也想发发呆，一起歇会儿？',
   '你都忙一阵了，我也打个盹',
@@ -171,25 +172,25 @@ var ENCOUNTER_LIFE = 12;
 
 // 发呆模式（round 33）：12 秒一轮的呼吸引导节律——吸 4s / 停 2s / 呼 4s / 停 2s。
 // zenPhaseR(p) 是显式四段线性插值：p ∈ [0,1] 对应一轮 12 秒里的相位，
-//   0..1/6（吸 4s 占 4/12=1/3 的一半？这里定 0..1/6 为吸气段，1/6..1/3 保持，1/3..2/3 呼气，2/3..1 保持）
+//   0..1/3（4s）吸气、1/3..1/2（2s）停、1/2..5/6（4s）呼气、5/6..1（2s）停，
 // 半径在 60..100 之间。纯函数、确定性、可单测；不读 t/w/h/state。
 function zenPhaseR(p) {
   if (p < 0) p = 0; else if (p > 1) p = 1;
-  // 吸气段 0 .. 1/6：半径 60 → 100
-  if (p < 1 / 6) return 60 + 40 * (p * 6);
-  // 保持段 1/6 .. 1/3：半径 100
-  if (p < 1 / 3) return 100;
-  // 呼气段 1/3 .. 2/3：半径 100 → 60
-  if (p < 2 / 3) return 100 - 40 * ((p - 1 / 3) * 3);
-  // 尾保持段 2/3 .. 1：半径 60
+  // 吸气段 0 .. 1/3（4s）：半径 60 → 100
+  if (p < 1 / 3) return 60 + 40 * (p * 3);
+  // 保持段 1/3 .. 1/2（2s）：半径 100
+  if (p < 1 / 2) return 100;
+  // 呼气段 1/2 .. 5/6（4s）：半径 100 → 60
+  if (p < 5 / 6) return 100 - 40 * ((p - 0.5) * 3);
+  // 尾保持段 5/6 .. 1（2s）：半径 60
   return 60;
 }
 // 呼吸段位文案：按相位返回当前段名（吸 / 停 / 呼 / 停），用于引导字切换
 function zenPhaseLabel(p) {
   if (p < 0) p = 0; else if (p > 1) p = 1;
-  if (p < 1 / 6) return '吸——';
-  if (p < 1 / 3) return '停一停';
-  if (p < 2 / 3) return '呼——';
+  if (p < 1 / 3) return '吸——';
+  if (p < 1 / 2) return '停一停';
+  if (p < 5 / 6) return '呼——';
   return '就这样';
 }
 // 发呆底色：按时段 slot 的 mKey 取一抹沉静色（写死表，确定不移）
@@ -954,7 +955,8 @@ var DECO_TAP_LINES = {
   calendar:  ['下一页又是新的一天', '日子被它记着呢'],
   lantern:   ['夜的角落有一团暖光', '灯笼里住着萤火虫'],
   plaque:    ['木牌上的愿望在发芽', '轻轻碰了一下心事'],
-  flowerbed: ['花瓣上停着今天的风', '这里藏着一整个季节']
+  flowerbed: ['花瓣上停着今天的风', '这里藏着一整个季节'],
+  rug:       ['软软的小地毯，踩上去暖乎乎的', '小地毯铺好，脚底都是软的']
 };
 function decoById(id) {
   for (var i = 0; i < DECOS.length; i++) if (DECOS[i].id === id) return DECOS[i];
@@ -1021,17 +1023,19 @@ function normalizeDeco() {
   state.deco = out;
 }
 function togglePlaceDeco(id) {
-  if (!hasDeco(id)) { showToast('还没有这件小物件哦'); return; }
   if (!Array.isArray(state.deco)) state.deco = [];
   normalizeDeco();
   var idx = decoEntryIndex(id);
   if (idx >= 0) {
+    // 已摆放件（含好友送的心意件 / 免费小地毯）都可以收起；gift 件不在 decoOwned，收起后无法再摆
     var removingGift = state.deco[idx] && state.deco[idx].gift;
     state.deco.splice(idx, 1);
     save();
-    showToast(removingGift ? '已把这件心意收起来（送来的心意件无法再摆哦）' : '已把「' + decoById(id).name + '」收起来');
+    var rn = decoById(id);
+    showToast(removingGift ? '已把这件心意收起来（送来的心意件无法再摆哦）' : '已把「' + (rn ? rn.name : '小地毯') + '」收起来');
     return;
   }
+  if (!hasDeco(id)) { showToast('还没有这件小物件哦'); return; }
   if (state.deco.length >= DECO_MAX) { showToast('菇窝里最多摆 ' + DECO_MAX + ' 件，先收起一件吧'); return; }
   state.deco.push({ id: id, x: 0.5, y: 0.5, r: 0 });
   save();
@@ -1293,7 +1297,7 @@ function drawDecoLayer(x, y, w, h, t) {
   for (var i = 0; i < list.length && i < DECO_MAX; i++) {
     var d = list[i];
     var dinfo = decoById(d.id);
-    if (!dinfo) continue;
+    if (!dinfo && d.id !== 'rug') continue;
     // 归一化坐标 (0~1) 映射到场景框内，y 略压低贴地面感
     var dx = x + (0.08 + d.x * 0.84) * w;
     var dy = y + (0.3 + d.y * 0.6) * h + 18;
@@ -1475,6 +1479,15 @@ function drawDecoItem(x, y, s, id, t) {
         ctx.beginPath(); ctx.arc(x + 6 * s, y - 13 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
       }
     }
+  } else if (id === 'rug') {
+    // 免费小地毯（round 18 心意件兜底，不在 DECOS 里、不能买）：椭圆绒垫 + 两道浅色环纹
+    ctx.fillStyle = '#EADCC8';
+    ctx.beginPath(); ctx.ellipse(x, y - 3 * s, 22 * s, 7 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F8E9E1';
+    ctx.beginPath(); ctx.ellipse(x, y - 4 * s, 17 * s, 4.6 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#F0C9A0'; ctx.lineWidth = 1.2 * s;
+    ctx.beginPath(); ctx.ellipse(x, y - 4 * s, 11 * s, 2.8 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x, y - 4 * s, 5 * s, 1.3 * s, 0, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -1945,8 +1958,9 @@ function bondLevelIdx(n) {
   return idx;
 }
 function wearOpts(extra) {
-  var o = { grow: bondLevelIdx(state.petCount || 0), scarf: daysTogether() >= 7, bow: (state.streak || 0) >= 3,
-    growth: capGrowthTier(), season: seasonOfMonth(new Date().getMonth() + 1) };
+  var days = daysTogether();
+  var o = { grow: bondLevelIdx(state.petCount || 0), scarf: days >= 7, bow: (state.streak || 0) >= 3,
+    growth: capGrowthTier(days), season: seasonOfMonth(new Date().getMonth() + 1) };
   extra = extra || {};
   for (var k in extra) o[k] = extra[k];
   return o;
@@ -3463,7 +3477,7 @@ function drawNestPanel(t) {
   for (var i = 0; i < picks.length; i++) {
     var pX = startX + i * (pW + gap), pY = cardY + 210;
     fillRR(pX, pY, pW, 44, 10, '#FBF4E8', '#EADCC8', 1);
-    drawDecoItem(pX + pW / 2, pY + 36, 0.5, picks[i], t + i);
+    if (!drawDecoNatItem(pX + pW / 2, pY + 36, 0.5, picks[i], t + i) && !drawDecoSeasonItem(pX + pW / 2, pY + 36, 0.5, picks[i], t + i)) drawDecoItem(pX + pW / 2, pY + 36, 0.5, picks[i], t + i);
     var dn = decoById(picks[i]);
     text(fitText(dn ? dn.name : '小地毯', pW - 4, 8.5), pX + pW / 2, pY + 8, 8.5, C.ink2, 'center');
     addHot(pX, pY, pW, 44, (function (id) { return function () { sendNestGift(id); }; })(picks[i]));
@@ -7157,15 +7171,17 @@ function drawMushroomGrowthMarks(tier, spotColor) {
   if (!marks || !marks.length) return;
   var col = spotColor || '#FFF5E6';
   ctx.save();
+  // 乘上进入时的基础透明度（如 easter:'hide' 渐隐），避免把渐隐盖掉；正常绘制 baseA=1 时与历史一致
+  var baseA = (typeof ctx.globalAlpha === 'number') ? ctx.globalAlpha : 1;
   for (var i = 0; i < marks.length; i++) {
     var m = marks[i];
-    ctx.globalAlpha = (typeof m[4] === 'number') ? m[4] : 0.75;
+    ctx.globalAlpha = baseA * ((typeof m[4] === 'number') ? m[4] : 0.75);
     ctx.fillStyle = col;
     ctx.beginPath();
     ctx.ellipse(m[0], m[1], m[2], m[3], 0.2, 0, Math.PI * 2);
     ctx.fill();
     // 浅纹路：每个斑点外再描一圈细弧线
-    ctx.globalAlpha = 0.42;
+    ctx.globalAlpha = baseA * 0.42;
     ctx.strokeStyle = col;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
@@ -7180,7 +7196,7 @@ function drawMushroomSeasonFleck(season) {
   var f = CAP_SEASON_FLECK[idx];
   if (!f) return;
   ctx.save();
-  ctx.globalAlpha = 0.85;
+  ctx.globalAlpha = ((typeof ctx.globalAlpha === 'number') ? ctx.globalAlpha : 1) * 0.85;
   ctx.fillStyle = f.color;
   ctx.beginPath();
   ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
@@ -7780,14 +7796,16 @@ function drawHome(t) {
   else {
     var tmNow = termFor();
     var wsNow = ui.walkState;
-    var sitNow = !!(wsNow && wsNow.phase !== 'walk' && wsNow.toSpot && wsNow.toSpot.k === 'mat' && walkDecoCushion());
+    var sitNow = !!(wsNow && wsNow.phase !== 'walk' && wsNow.toSpot && wsNow.toSpot.k === 'mat' && walkDecoCushion() && !ui.holding);
     var wl = walkLine(t, si, moodState.key, todayWeather().k);
-    // 节气节日陪伴（round 41）：节气日偶数拍把「应景话」换上台（走动期「正慢慢踱到…」与坐蒲团专属句仍优先；
-    // 停留相偶数拍原有的天气碎碎念在节气日让位给节气句）。奇数拍分支原样保留。
+    // 优先级：拎起/抱抱（上面分支）> 走动期「正慢慢踱到…」/坐蒲团 SIT_LINES > 情绪事件偶拍 why
+    //   > 节气日偶数拍应景话 > 停留相偶数拍天气碎碎念 > 奇数拍 idleAct / cap.desc。
+    // 节气节日陪伴（round 41）；情绪事件（moodState.ev）优先于节气句/天气句，避免好客/想你/满足/开心被挤没。
     if (wl && ((wsNow && wsNow.phase === 'walk') || sitNow)) line = wl;
+    else if (moodState.ev && beat % 2 === 0) line = moodState.why;
     else if (tmNow && beat % 2 === 0) line = termCompanyLine(tmNow);
     else if (wl) line = wl;
-    else if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
+    else if (moodState.ev) line = idleAct.text;
     else if (beat % 2 === 1) line = idleAct.text;
     else if (randBy(daySeed) > 0.6) line = cap.desc;
   }
@@ -7815,12 +7833,12 @@ function drawTermOrnament(t, si, cardY, cardH) {
     ctx.fillStyle = 'rgba(226,236,250,0.95)';
     ctx.beginPath(); ctx.ellipse(ox - 4, oy - 1, 5, 2.6, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
-    var sfx = ox + 9, sfy = oy - 11 + Math.sin(t * 2) * 1.4;
+    var flkX = ox + 9, flkY = oy - 11 + Math.sin(t * 2) * 1.4;
     for (var a = 0; a < 3; a++) {
       var ang = (Math.PI / 3) * a;
       ctx.beginPath();
-      ctx.moveTo(sfx - Math.cos(ang) * 4, sfy - Math.sin(ang) * 4);
-      ctx.lineTo(sfx + Math.cos(ang) * 4, sfy + Math.sin(ang) * 4);
+      ctx.moveTo(flkX - Math.cos(ang) * 4, flkY - Math.sin(ang) * 4);
+      ctx.lineTo(flkX + Math.cos(ang) * 4, flkY + Math.sin(ang) * 4);
       ctx.stroke();
     }
   } else if (fx === 'petal') {
@@ -9009,7 +9027,7 @@ function drawCapBook(y, t) {
     var got = isOwned(c.id);
     fillRR(cx, cy, 155, 84, 14, got ? '#FDF7EF' : '#F5F1EB', got ? C.line : '#EAE5DE', 1);
     if (got) {
-      drawMushroom(cx + 38, cy + 42, 0.38, c, t);
+      drawMushroom(cx + 38, cy + 42, 0.38, c, t, wearOpts({}));
       text(c.name, cx + 72, cy + 26, 12.5, C.ink, 'left', 'bold');
       text(c.trait + (c.rare ? ' · 隐藏' : ''), cx + 72, cy + 46, 10, c.rare ? '#B98A38' : C.ink2);
       var metDay = '';
@@ -10609,13 +10627,13 @@ function drawShopPanel(t) {
   for (var pi = 0; pi < placed.length; pi++) {
     var pe = placed[pi];
     var dinfo = decoById(pe.id);
-    if (!dinfo) continue;
+    if (!dinfo && pe.id !== 'rug') continue;
     var dpx = pvX + (0.08 + pe.x * 0.84) * pvW;
     var dpy = pvY + (0.3 + pe.y * 0.6) * pvH + 18;
     ctx.save();
     ctx.translate(dpx, dpy);
     if (pe.r) ctx.rotate(pe.r * Math.PI / 180);
-    drawDecoItem(0, 0, pvS, pe.id, t + pi * 0.7);
+    if (!drawDecoNatItem(0, 0, pvS, pe.id, t + pi * 0.7) && !drawDecoSeasonItem(0, 0, pvS, pe.id, t + pi * 0.7)) drawDecoItem(0, 0, pvS, pe.id, t + pi * 0.7);
     if (pe.gift) { // 好友送的心意件：角标 ♥ + 署名
       ctx.fillStyle = '#F0A6BE';
       ctx.beginPath(); ctx.arc(pvS * 12, -pvS * 30, pvS * 5, 0, Math.PI * 2); ctx.fill();
@@ -10684,7 +10702,7 @@ function drawShopPanel(t) {
     } else if (isSeason) {
       // 季节限定小物（round 38）：当季显示免费 · 当季限定，过季显示过季提示
       if (seasonReady) text('免费 · 当季限定', 108, ry + 46, 9, '#C98A4A', 'left', 'bold');
-      else text('过季了 · ' + seasonDecoCondText(d) + ' · 待它自己来', 108, ry + 46, 9, '#B0A99A', 'left', 'bold');
+      else text('过季了 · ' + seasonDecoCondText(d), 108, ry + 46, 9, '#B0A99A', 'left', 'bold');
     } else if (d.nat) {
       // 自然小物（round 32）：未长出来前显示条件短语，不显示价格/重复款行
       text('自然会有 · ' + natDecoCondText(d), 108, ry + 46, 9, '#8FA08A', 'left', 'bold');
@@ -12081,6 +12099,15 @@ function frame() {
       _sessTot = (_sessD.pets || 0) + (_sessD.notes || 0) + (_sessD.photos || 0)
         + (_sessD.draws || 0) + (_sessD.answers || 0) + (_sessD.letters || 0)
         + (_sessD.moments || 0);
+    }
+    if (_sessDay !== _sessTd) {
+      // 跨天（含首次）：换了一天就是新的一段坐姿——清掉昨天的累计/已劝标记，
+      // sessLastTotals 置 null 让下面的初始化把今天的当前总和记为基线（避免拿昨天的旧值比较）。
+      _sessDay = _sessTd;
+      ui.sessActs = 0;
+      ui.sessBreakTold = false;
+      ui.sessLastTotals = null;
+      ui.sessLastActive = anim.t;
     }
     if (ui.sessLastTotals === null) {
       ui.sessLastTotals = _sessTot;
