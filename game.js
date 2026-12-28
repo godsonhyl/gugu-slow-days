@@ -3401,6 +3401,18 @@ function weatherOf(day) {
   return WEATHER[0];
 }
 function todayWeather() { return weatherOf(todayKey()); }
+// 天气收藏册（round 29）：按天气 key 查 WEATHER 表，未知 key 兜底第一项
+function weatherById(k) {
+  for (var i = 0; i < WEATHER.length; i++) if (WEATHER[i].k === k) return WEATHER[i];
+  return WEATHER[0];
+}
+// 数 weatherSeen 里合法 key 个数（用于集齐四款判断）
+function weatherSeenCount() {
+  if (!state.weatherSeen || typeof state.weatherSeen !== 'object') return 0;
+  var n = 0;
+  for (var i = 0; i < WEATHER.length; i++) if (state.weatherSeen[WEATHER[i].k]) n++;
+  return n;
+}
 // 走位天气偏置：按当天天气给 WALK_SPOTS 加偏好。返回一个数组（偏好点列表，可空）。
 // rain：偏向檐下/灯下类点（k==='lamp'）；无檐下点时退化为偏小 y（靠上、近屋檐）。
 // sunny：偏向光斑点（大 y、开阔位置，即 y >= 0.7 的点）。
@@ -3999,7 +4011,8 @@ var state = {
   outfit: { prop: '', scarf: '', bow: '', extras: [] },
   nestSent: null,
   cards: [],
-  cardOwned: []
+  cardOwned: [],
+  weatherSeen: {}
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -4092,6 +4105,21 @@ if (!Array.isArray(state.cards)) state.cards = [];
 else state.cards = state.cards.filter(function (s) { return typeof s === 'string' && s; }).slice(-200);
 if (!Array.isArray(state.cardOwned)) state.cardOwned = [];
 else state.cardOwned = state.cardOwned.filter(function (id) { return typeof id === 'string' && id; });
+// 天气收藏册（round 29）归一化：非对象兜底 {}；只留 WEATHER 四款合法 key；每项 {d:字符串日期, n:非负数}
+if (!state.weatherSeen || typeof state.weatherSeen !== 'object') state.weatherSeen = {};
+else {
+  var _wbKeep = {};
+  for (var _wbI = 0; _wbI < WEATHER.length; _wbI++) {
+    var _wbK = WEATHER[_wbI].k;
+    var _wbRow = state.weatherSeen[_wbK];
+    if (_wbRow && typeof _wbRow === 'object') {
+      var _wbD = (typeof _wbRow.d === 'string' && _wbRow.d) ? _wbRow.d : '';
+      var _wbN = (typeof _wbRow.n === 'number' && _wbRow.n > 0) ? Math.floor(_wbRow.n) : 1;
+      if (_wbD) _wbKeep[_wbK] = { d: _wbD, n: _wbN };
+    }
+  }
+  state.weatherSeen = _wbKeep;
+}
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -4168,6 +4196,10 @@ function shareTitle(kind, extra) {
   if (kind === 'month') return '我的 ' + String(extra.m || '').slice(5).replace('-', ' ') + ' 月慢日子手账';
   if (kind === 'year') return '我的 ' + (extra.y || new Date().getFullYear()) + ' 年慢日子报告，慢慢走过这一年';
   if (kind === 'sign') return '今日一签「' + (signById(extra.sg) ? signById(extra.sg).t : signOf().t) + '」：' + (signById(extra.sg) ? signById(extra.sg).n : signOf().n);
+  if (kind === 'weather') {
+    var wW = weatherById(extra.k) || todayWeather();
+    return '今天 ' + wW.g + ' ' + wW.name + ' · 和小菇一起遇过的第 ' + (extra.n || 1) + ' 次';
+  }
   if (kind === 'nyCountdown') {
     var nyc = nyCountdownOf(extra.ny);
     return nyc ? (nyc.md === '01-01' ? '新年第一天，「小菇的慢日子」也开工啦' : nyc.name + '：' + nyc.line) : '一张来自一年的尾巴的跨年卡';
@@ -4547,7 +4579,7 @@ function drawQR(x, y, size, text, color) {
   return true;
 }
 // 二维码内的紧凑分享口令：GUGU1:scene=...&cap=...&d=...（总量控制在 96 字节内，二维码最多 version 5，保证小尺寸可扫）
-var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc', 'n'];
+var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc', 'n', 'k'];
 var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1 };
 function qrShareQuery(kind, extra, fullQuery) {
   extra = extra || {};
@@ -4747,6 +4779,19 @@ function shareCardApplyKind(spec, kind, extra, h) {
   if (shareCardKindReport(spec, kind, extra, h)) return;
   if (shareCardKindNest(spec, kind, extra, h)) return;
   if (shareCardKindPoster(spec, kind, extra, h)) return;
+  if (shareCardKindWeather(spec, kind, extra, h)) return;
+}
+// 天气收藏册（round 29）
+function shareCardKindWeather(spec, kind, extra, h) {
+  if (kind !== 'weather') return false;
+  var activeId = h.activeId, single = h.single;
+  var w = weatherById(extra.k) || todayWeather();
+  spec.tag = '天气收藏';
+  spec.title = '和小菇遇过的天气';
+  spec.sub = w.line;
+  spec.note = '第 ' + (extra.n || 1) + ' 次一起 ' + w.name;
+  spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+  return true;
 }
 // 串门 / 回程 / 礼物
 function shareCardKindVisit(spec, kind, extra, h) {
@@ -5701,6 +5746,18 @@ function dailyRefresh() {
     if (state.awaitNote && state.awaitNote.d !== td) state.awaitNote = null;
     // 跨年愿望瓶只在窗口内有效
     if (state.nyWish && !nyWindow()) state.nyWish = null;
+    // 天气收藏（round 29）：今天见过的天气收进册子（每天每款至多一次，天然去重）
+    try {
+      var _wbK = weatherOf(td).k;
+      if (!state.weatherSeen) state.weatherSeen = {};
+      var _wbRow = state.weatherSeen[_wbK];
+      if (!_wbRow) state.weatherSeen[_wbK] = { d: td, n: 1 };
+      else if (_wbRow.d !== td) { _wbRow.n = (_wbRow.n || 1) + 1; _wbRow.d = _wbRow.d || td; }
+      // 集齐四款，一辈子一次卡（tipOnce 键不走每日裁剪）
+      if (weatherSeenCount() >= WEATHER.length && tipOnce('weatherAll')) {
+        pushMoment('一起遇过四种天气', '晴、云、雨、雾，都是我们的日子', state.active || 'blue', 'calm', {});
+      }
+    } catch (e) {}
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
     if (!state.dayMarks[td]) state.dayMarks[td] = { c: state.active || 'blue', e: todayEventIdx() };
     var markKeys = [];
@@ -6853,6 +6910,8 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   var wtW = clamp(ctx.measureText(wtTxt).width + 14, 40, 60);
   fillRR(189, cardY + 12, wtW, 24, 12, 'rgba(255,253,249,0.75)');
   text(wtTxt, 189 + wtW / 2, cardY + 24, 11, C.ink2, 'center');
+  // 天气牌可点开「天气收藏册」（round 29）：牌在卡顶 band，与中部摸菇热点不重叠
+  addHot(189, cardY + 12, wtW, 24, function () { openWeatherBookPanel(); });
   var ev = lifeEvent(daySeed);
   fillRR(28, cardY + 42, 118, 20, 10, 'rgba(255,253,249,0.92)');
   text(fitText('✦ ' + capTone(cap).p + '，' + ev.title, 104, 9.5), 35, cardY + 52, 9.5, '#7A6353');
@@ -8440,6 +8499,43 @@ function drawAwaitNotePanel(t) {
   text('—— 门口等你回来的它', 187, cardY + cardH - 78, 10.5, '#B0A99A', 'center');
   drawButton(44, cardY + cardH - 56, 138, 30, '✦ 晒给朋友', '#F8E9E1', '#B06D5F', 11, function () { doShare('await', { n: gap }); });
   drawButton(194, cardY + cardH - 56, 137, 30, '知道啦', C.pink, '#FFFFFF', 11, function () { dismissAwaitNote(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
+// ---------- 天气收藏册面板（round 29） ----------
+function openWeatherBookPanel() { closeOtherPanels(); ui.panel = 'weatherBook'; }
+function drawWeatherBookPanel(t) {
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('我们遇过的天气', '慢慢收集，随缘就好', cardY + 28);
+  var full = weatherSeenCount() >= WEATHER.length;
+  if (full) text('✦ 今天的天气也收好了 ✦', 187, cardY + 54, 10.5, '#B06D5F', 'center', 'bold');
+  var rowH = 64;
+  var top = cardY + 72;
+  for (var i = 0; i < WEATHER.length; i++) {
+    var w = WEATHER[i];
+    var ry = top + i * rowH;
+    var seen = state.weatherSeen && state.weatherSeen[w.k];
+    // 左侧大图形圆底
+    fillRR(40, ry, 44, rowH - 10, 22, seen ? '#F8E0E8' : '#EFE8DC', seen ? C.pink : '#D9CDBF', 1);
+    text(w.g, 62, ry + 28, 22, seen ? '#B06D5F' : '#B9AC9E', 'center', 'bold');
+    // 名称
+    text(w.name, 96, ry + 16, 13, seen ? C.ink : '#B9AC9E', 'left', 'bold');
+    // 描述
+    text(fitText(w.line, 196, 10), 96, ry + 34, 10, seen ? C.ink2 : '#C6BBAE', 'left');
+    // 收藏信息 / 未收占位
+    if (seen) {
+      var dayShort = String(seen.d || '').slice(5).replace('-', '/');
+      text(fitText('第一次 ' + dayShort + ' · 一起遇过 ' + seen.n + ' 次', 196, 10), 96, ry + 50, 10, '#8A745F', 'left');
+    } else {
+      text(fitText('还没遇见 · 下次它来的时候记得回家看看', 196, 10), 96, ry + 50, 10, '#C6BBAE', 'left');
+    }
+  }
+  var tdW = todayWeather().k;
+  var nToday = (state.weatherSeen && state.weatherSeen[tdW]) ? (state.weatherSeen[tdW].n || 1) : 1;
+  drawButton(44, cardY + cardH - 56, 138, 30, '✦ 晒给朋友', '#F8E9E1', '#B06D5F', 11, function () { doShare('weather', { k: tdW, n: nToday }); });
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
@@ -10348,6 +10444,7 @@ function drawPanels(t) {
   else if (ui.panel === 'wardrobe') drawWardrobePanel(t);
   else if (ui.panel === 'redeem') drawRedeemPanel(t);
   else if (ui.panel === 'awaitNote') drawAwaitNotePanel(t);
+  else if (ui.panel === 'weatherBook') drawWeatherBookPanel(t);
   else closeOtherPanels();
 }
 
@@ -10630,7 +10727,7 @@ function triggerEaster(pose, x, y) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.k || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || ''].join('|');
 }
 function friendSceneHint(scene, capId, q) {
   var cap = capById(gapCapFallback(capId));
@@ -10670,6 +10767,10 @@ function friendSceneHint(scene, capId, q) {
   }
   if (scene === 'await') {
     return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 在 TA 离开的 ' + (qVal(q, 'n') || '几') + ' 天里，一直在等 TA 回来\n回家看看你门口的小纸条吧' };
+  }
+  if (scene === 'weather') {
+    var wRecv = weatherById(qVal(q, 'k')) || todayWeather();
+    return { kind: 'note', cap: cap.id, title: '朋友晒了 TA 和小菇遇过的天气\n你今天也是 ' + wRecv.name + ' 呢' };
   }
   if (scene === 'daily') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 正在过慢日子\n来看看你的小菇吧' };
   return null;
