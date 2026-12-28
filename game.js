@@ -878,7 +878,11 @@ var DECOS = [
   { id: 'flowerbed', name: '小花坛',   dup: true, line: '把重复的小菇种成了花' },
   { id: 'stump',  name: '小树桩',  nat: 'days',  line: '相伴满 7 天，院子里自己长出来的' },
   { id: 'moss',   name: '小苔藓',  nat: 'fog',   line: '起过雾的清晨，墙角悄悄铺了绿' },
-  { id: 'starjar',name: '星星罐',  nat: 'night',line: '熬过深夜的人，会分到一小罐星星' }
+  { id: 'starjar',name: '星星罐',  nat: 'night',line: '熬过深夜的人，会分到一小罐星星' },
+  { id: 'blossom',name: '春樱花枝', season: 0,  line: '风一吹就下一阵花雨' },
+  { id: 'cicada', name: '夏蝉脱',  season: 1,   line: '夏天在树荫下留下的旧衣裳' },
+  { id: 'maple',  name: '秋枫一枝', season: 2,  line: '红得最透的那一片' },
+  { id: 'snowman',name: '小雪人',  season: 3,   line: '堆在门口等你回来' }
 ];
 var DECO_MAX = 4;
 // 首页小物件 tap 台词（round 30）：每款已摆物件 2 句软回应，hashStr 确定性选，收益恒等。
@@ -996,6 +1000,7 @@ function buyDeco(id) {
   var d = decoById(id);
   if (!d) return;
   if (d.nat) { showToast('这件要自然长出来，买不到哦'); return; }
+  if (d.season !== undefined) { showToast('当季限定，点「领取」就好'); return; }
   if (hasDeco(id)) { showToast('已经拥有这件啦'); return; }
   if (d.dup) {
     var caps = dupCaps();
@@ -1048,6 +1053,45 @@ function checkNatDecos(td) {
     buzz('medium');
   }
   if (changed) save();
+}
+
+// ---------- 季节限定小物（round 38）----------
+// 四件按季节免费领取的限定装饰（春樱花枝/夏蝉脱/秋枫一枝/小雪人），
+// 买不了、换不了；当季来杂货铺点「领取」就好，过季显示"下个季节再来"的软提示。
+// 季节纯由真实月份派生（3-5 春 / 6-8 夏 / 9-11 秋 / 12/1/2 冬），全设备一致、无随机。
+function seasonOfMonth(mon) {
+  if (mon >= 3 && mon <= 5) return 0;
+  if (mon >= 6 && mon <= 8) return 1;
+  if (mon >= 9 && mon <= 11) return 2;
+  return 3;
+}
+// 当季判定：d.season 存在且与当前真实季节一致
+function seasonDecoReady(d) {
+  if (!d || d.season === undefined) return false;
+  return seasonOfMonth(new Date().getMonth() + 1) === d.season;
+}
+// 过季文案：这件属于哪个季节（用于"过季了 · 下个X再来"的软提示）
+function seasonDecoCondText(d) {
+  if (!d || d.season === undefined) return '';
+  if (d.season === 0) return '春天限定';
+  if (d.season === 1) return '夏天限定';
+  if (d.season === 2) return '秋天限定';
+  return '冬天限定';
+}
+// 领取当季限定小物：过季拒 / 已拥有拒 / 当季免费领 + 弹里程碑卡（tipOnce 去重）
+function claimSeasonDeco(id) {
+  var d = decoById(id);
+  if (!d || d.season === undefined) return;
+  if (!seasonDecoReady(d)) { showToast('这件过季了，下个' + seasonDecoCondText(d).replace('限定', '') + '再来吧'); return; }
+  if (hasDeco(id)) { showToast('已经有了哦'); return; }
+  if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
+  state.decoOwned.push(id);
+  save();
+  playSfx('milestone');
+  buzz('medium');
+  burst(187, 260, '#F5D98B', 12);
+  showToast(d.name + ' 收下了');
+  if (tipOnce('season:' + id)) pushMoment(d.name + ' 来了', d.line, state.active || 'blue', 'milestone', { deco: id });
 }
 
 // ---------- 一键归位（round 32）----------
@@ -1200,7 +1244,7 @@ function drawDecoLayer(x, y, w, h, t) {
     ctx.save();
     ctx.translate(dx, dy);
     if (d.r) ctx.rotate(d.r * Math.PI / 180);
-    if (!drawDecoNatItem(0, 0, s, d.id, t + i * 0.7)) drawDecoItem(0, 0, s, d.id, t + i * 0.7);
+    if (!drawDecoNatItem(0, 0, s, d.id, t + i * 0.7) && !drawDecoSeasonItem(0, 0, s, d.id, t + i * 0.7)) drawDecoItem(0, 0, s, d.id, t + i * 0.7);
     if (d.gift) { // 好友送的心意件：角标 ♥ + 署名
       ctx.fillStyle = '#F0A6BE';
       ctx.beginPath(); ctx.arc(s * 12, -s * 30, s * 5, 0, Math.PI * 2); ctx.fill();
@@ -1421,6 +1465,89 @@ function drawDecoNatItem(x, y, s, id, t) {
     text('★', x + 2.6 * s, y - 13 * s, 6 * s, C.ink, 'center', 'bold');
     ctx.globalAlpha = 1;
     text('★', x - 1 * s, y - 15.5 * s, 4 * s, C.ink, 'center', 'bold');
+  }
+  ctx.restore();
+  return true;
+}
+
+// ---------- 季节限定小物绘制（round 38）----------
+// 四件当季限定小物的独立绘制，不改 drawDecoItem/drawDecoNatItem 内部；
+// 已知 id 画完返回 true，未知 id 返回 false（与 drawDecoNatItem 同契约）。
+function drawDecoSeasonItem(x, y, s, id, t) {
+  if (id !== 'blossom' && id !== 'cicada' && id !== 'maple' && id !== 'snowman') return false;
+  ctx.save();
+  if (id === 'blossom') {
+    // 一根斜枝 + 几朵粉樱 + 一片随风飘落的花瓣（sin(t) 驱动）
+    ctx.strokeStyle = '#9A7448'; ctx.lineWidth = 1.4 * s;
+    ctx.beginPath(); ctx.moveTo(x - 10 * s, y - 4 * s); ctx.quadraticCurveTo(x, y - 14 * s, x + 11 * s, y - 20 * s); ctx.stroke();
+    var pts = [[x - 6 * s, y - 8 * s], [x - 1 * s, y - 12 * s], [x + 5 * s, y - 15 * s], [x + 9 * s, y - 19 * s]];
+    for (var i = 0; i < pts.length; i++) {
+      ctx.fillStyle = '#F2C7C0';
+      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], 2.6 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#F8DDD8';
+      ctx.beginPath(); ctx.arc(pts[i][0] - 0.8 * s, pts[i][1] - 0.8 * s, 1 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    var fall = (Math.sin(t * 0.9) * 0.5 + 0.5);
+    var px = x - 9 * s + fall * 18 * s;
+    var py = y - 2 * s + fall * 6 * s;
+    ctx.fillStyle = '#F2C7C0';
+    ctx.beginPath(); ctx.ellipse(px, py, 2 * s, 1.1 * s, fall * Math.PI, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'cicada') {
+    // 蝉脱：半透明椭圆身 + 翅膀轮廓 + 几只细腿，淡褐色
+    ctx.fillStyle = 'rgba(196,170,130,0.5)';
+    ctx.beginPath(); ctx.ellipse(x, y - 8 * s, 5 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#A88A5E'; ctx.lineWidth = 1 * s;
+    ctx.beginPath(); ctx.ellipse(x, y - 8 * s, 5 * s, 9 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x - 4 * s, y - 11 * s, 4 * s, 2 * s, -0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x + 4 * s, y - 11 * s, 4 * s, 2 * s, 0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#8A6A4A'; ctx.lineWidth = 0.8 * s;
+    for (var j = 0; j < 3; j++) {
+      var ly = y - 3 * s + j * 2 * s;
+      ctx.beginPath(); ctx.moveTo(x - 4 * s, ly); ctx.lineTo(x - 7 * s, ly + 1.5 * s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + 4 * s, ly); ctx.lineTo(x + 7 * s, ly + 1.5 * s); ctx.stroke();
+    }
+    ctx.fillStyle = '#5A4030';
+    ctx.beginPath(); ctx.arc(x, y - 15 * s, 1.3 * s, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'maple') {
+    // 一截短枝 + 一片五角红枫叶（随 t 轻微摇摆）
+    var sway = Math.sin(t * 1.2) * 0.12;
+    ctx.strokeStyle = '#8A6A4A'; ctx.lineWidth = 1.4 * s;
+    ctx.beginPath(); ctx.moveTo(x, y + 6 * s); ctx.lineTo(x, y - 2 * s); ctx.stroke();
+    ctx.save();
+    ctx.translate(x, y - 8 * s);
+    ctx.rotate(sway);
+    ctx.fillStyle = '#D9533B';
+    ctx.beginPath();
+    for (var k = 0; k < 5; k++) {
+      var a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+      var r = 7 * s;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      var a2 = a + Math.PI / 5;
+      ctx.lineTo(Math.cos(a2) * r * 0.42, Math.sin(a2) * r * 0.42);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#A8392B'; ctx.lineWidth = 0.8 * s;
+    ctx.stroke();
+    ctx.strokeStyle = '#8A6A4A'; ctx.lineWidth = 1 * s;
+    ctx.beginPath(); ctx.moveTo(0, 7 * s); ctx.lineTo(0, 10 * s); ctx.stroke();
+    ctx.restore();
+  } else if (id === 'snowman') {
+    // 两个白圆 + 胡萝卜鼻 + 一条随风轻摆的围巾
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath(); ctx.arc(x, y - 2 * s, 7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y - 12 * s, 5 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#D8E0EA'; ctx.lineWidth = 0.8 * s;
+    ctx.beginPath(); ctx.arc(x, y - 2 * s, 7 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y - 12 * s, 5 * s, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#E8923C';
+    ctx.beginPath(); ctx.moveTo(x, y - 13 * s); ctx.lineTo(x + 4 * s, y - 12 * s); ctx.lineTo(x, y - 11 * s); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#3A2A20';
+    ctx.beginPath(); ctx.arc(x - 1.6 * s, y - 13 * s, 0.8 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 1.6 * s, y - 13 * s, 0.8 * s, 0, Math.PI * 2); ctx.fill();
+    var scarfSway = Math.sin(t * 1.5) * 2 * s;
+    ctx.fillStyle = '#C95A5A';
+    fillRR(x - 5 * s, y - 6 * s, 10 * s, 3 * s, 1.5 * s, '#C95A5A', '#A84545', 0.5 * s);
+    fillRR(x + 1 * s + scarfSway, y - 4 * s, 3 * s, 6 * s, 1 * s, '#C95A5A', '#A84545', 0.5 * s);
   }
   ctx.restore();
   return true;
@@ -10169,13 +10296,19 @@ function drawShopPanel(t) {
     var ry = top + i * rowH - ui.shopScroll;
     if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
     fillRR(40, ry, 287, rowH - 6, 12, i % 2 ? '#FBF4E8' : '#FFF9E7', '#EFE3C6', 1);
-    if (!drawDecoNatItem(72, ry + 36, 0.8, d.id, t + i)) drawDecoItem(72, ry + 36, 0.8, d.id, t + i);
+    if (!drawDecoNatItem(72, ry + 36, 0.8, d.id, t + i) && !drawDecoSeasonItem(72, ry + 36, 0.8, d.id, t + i)) drawDecoItem(72, ry + 36, 0.8, d.id, t + i);
     var owned = hasDeco(d.id);
     var isPlaced = decoEntryIndex(d.id) >= 0;
+    var isSeason = d.season !== undefined;
+    var seasonReady = isSeason && seasonDecoReady(d);
     text(d.name, 108, ry + 18, 11.5, C.ink, 'left', 'bold');
     text(d.line, 108, ry + 32, 9, C.ink2, 'left');
     if (owned) {
       text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
+    } else if (isSeason) {
+      // 季节限定小物（round 38）：当季显示免费 · 当季限定，过季显示过季提示
+      if (seasonReady) text('免费 · 当季限定', 108, ry + 46, 9, '#C98A4A', 'left', 'bold');
+      else text('过季了 · ' + seasonDecoCondText(d) + ' · 待它自己来', 108, ry + 46, 9, '#B0A99A', 'left', 'bold');
     } else if (d.nat) {
       // 自然小物（round 32）：未长出来前显示条件短语，不显示价格/重复款行
       text('自然会有 · ' + natDecoCondText(d), 108, ry + 46, 9, '#8FA08A', 'left', 'bold');
@@ -10188,6 +10321,16 @@ function drawShopPanel(t) {
       drawButton(btnX, ry + 12, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (owned) {
       drawButton(btnX, ry + 12, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+    } else if (isSeason) {
+      if (seasonReady) {
+        // 当季未拥有：免费领取按钮
+        drawButton(btnX, ry + 12, btnW, 30, '领取', '#EAF1E5', '#597A5C', 11, (function (id) { return function () { claimSeasonDeco(id); }; })(d.id));
+      } else {
+        // 过季：淡灰标签，不注册热点
+        fillRR(btnX, ry + 12 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
+        fillRR(btnX, ry + 12, btnW, 30, 14, '#EAE3D6');
+        text('待它自己来', btnX + btnW / 2, ry + 12 + 15, 10, '#B0A99A', 'center', 'bold');
+      }
     } else if (d.nat) {
       // 自然小物未达成：淡灰标签，不注册热点
       fillRR(btnX, ry + 12 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
