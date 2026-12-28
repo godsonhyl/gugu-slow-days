@@ -2091,6 +2091,57 @@ function lifeBookRows() {
   return rows;
 }
 function openLifeBookPanel() { closeOtherPanels(); ui.lifeBookScroll = 0; ui.panel = 'lifeBook'; }
+// ---------- 我们的日子（成长册汇总页）----------
+// 把散落在各处的记忆册子收拢到一页：日记 / 流水册 / 时间线 / 那年今日 / 天气 / 错过的事 / 周报 / 手账 / 年报。
+// 纯导航汇总，复用既有 open 函数，零新增存档字段。
+var BOOK_ITEMS = [
+  { icon: '记', title: '它的日记', desc: '这几天它在想什么', fn: openDiaryPanel },
+  { icon: '册', title: '生活流水册', desc: '12 天的细碎小事', fn: openLifeBookPanel },
+  { icon: '线', title: '关系时间线', desc: '第一次与里程碑', fn: openTimelinePanel },
+  { icon: '忆', title: '那年今日', desc: '去年这天的回忆', fn: openLastYearPanel },
+  { icon: '天', title: '天气收藏册', desc: '见过的晴雨雾雪', fn: openWeatherBookPanel },
+  { icon: '缺', title: '你错过的事', desc: '没赶上的小瞬间', fn: openMissedPanel },
+  { icon: '周', title: '本周周报', desc: '这一周怎么过的', fn: openReport },
+  { icon: '账', title: '月度手账', desc: '拼成一页月记', fn: openMonthPoster },
+  { icon: '年', title: '年度报告', desc: '一整年的总结', fn: openYearPoster }
+];
+function openGrowthBookPanel() { closeOtherPanels(); ui.growthScroll = 0; ui.panel = 'growthBook'; playSfx('tap'); buzz('light'); }
+function drawGrowthBookPanel(t) {
+  var items = BOOK_ITEMS;
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('我们的日子', '和它一起走过的细碎，都收在这里', cardY + 28);
+  var top = cardY + 64;
+  var viewH = cardH - 64 - 52;
+  var rowH = 58, contentH = items.length * rowH;
+  ui.growthScroll = clamp(ui.growthScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var ry = top + i * rowH - ui.growthScroll;
+    if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
+    fillRR(40, ry, 287, rowH - 10, 12, '#FBF4E8', '#EFE3C6', 1);
+    fillRR(52, ry + 11, 32, 32, 9, C.pink);
+    text(it.icon, 68, ry + 32, 12, '#FFFFFF', 'center', 'bold');
+    text(it.title, 96, ry + 24, 11, C.ink, 'left', 'bold');
+    text(fitText(it.desc, 200, 9), 96, ry + 40, 9, C.ink2, 'left');
+    text('›', 310, ry + 32, 16, '#C4B8AA', 'center', 'bold');
+    (function (fn) {
+      addHot(40, ry, 287, rowH - 10, function () { fn(); });
+    })(it.fn);
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.growthScroll = clamp(ui.growthScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  drawButton(194, cardY + cardH - 46, 137, 30, '关闭', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
 // 心情曲线（round 47）：12 天活跃度派生，供 drawLifeBookPanel 顶部曲线绘制 + 测试用。零新存档。
 // activityOf = pets+notes+photos+draws（与 lifeBookRows 行数据同口径），state 直接复用行标记。
 function lifeBookActivity() {
@@ -4479,6 +4530,52 @@ function daysSince(dayKey) {
   } catch (e) { return 1; }
 }
 function daysTogether() { return daysSince(state.firstDay || todayKey()); }
+// 陪伴成长阶段（主线）：按相伴天数派生的阶段轴，纯展示、不绑新解锁；
+// 与现有外观节点对齐（7 天围巾/树桩、30/100 天斑点痕迹）。
+var COMPANION_STAGES = [
+  { at: 0, name: '初见', word: '帽尖轻轻歪了歪' },
+  { at: 2, name: '凑近', word: '愿意往屏幕边挪半步' },
+  { at: 3, name: '熟络', word: '开始记得你的手感' },
+  { at: 5, name: '搭话', word: '偶尔主动冒一句碎念' },
+  { at: 7, name: '相伴', word: '围巾软软的，正合适' },
+  { at: 30, name: '长情', word: '伞盖上慢慢长出斑点' },
+  { at: 100, name: '老友', word: '不用说话也懂今天' },
+  { at: 365, name: '周年', word: '一起走过了一整年' }
+];
+function companionStage() {
+  var days = daysTogether();
+  var idx = 0;
+  for (var i = 0; i < COMPANION_STAGES.length; i++) {
+    if (days >= COMPANION_STAGES[i].at) idx = i;
+  }
+  var cur = COMPANION_STAGES[idx];
+  var next = COMPANION_STAGES[idx + 1] || null;
+  var prog = 1;
+  var nextIn = 0;
+  if (next) {
+    prog = (days - cur.at) / (next.at - cur.at);
+    nextIn = Math.max(0, next.at - days);
+  }
+  return { days: days, name: cur.name, word: cur.word, idx: idx, prog: clamp(prog, 0, 1), nextIn: nextIn, hasNext: !!next };
+}
+// 陪伴成长阶段条（主线）：header 与场景卡之间一条细带，显示当前阶段 / 天数 / 距下一阶段；点击进图鉴。
+function drawCompanionStage(cardY) {
+  var stg = companionStage();
+  var bond = bondInfo(state.petCount || 0);
+  var bandY = cardY - 18;
+  fillRR(18, bandY, W - 36, 14, 7, 'rgba(255,253,249,0.72)');
+  var bondName = (bond && bond.name) || '';
+  var label = stg.name + ' · 第 ' + stg.days + ' 天' + (bondName && bondName !== stg.name ? ' · ' + bondName : '');
+  text(fitText(label, 150, 9.5), 28, bandY + 10, 9.5, C.ink, 'left', 'bold');
+  var dot0 = W - 156;
+  for (var d = 0; d < COMPANION_STAGES.length; d++) {
+    ctx.fillStyle = d <= stg.idx ? C.pink : '#EFE4D6';
+    ctx.beginPath(); ctx.arc(dot0 + d * 8, bandY + 7, 2.4, 0, Math.PI * 2); ctx.fill();
+  }
+  var rightTxt = stg.hasNext ? ('再陪 ' + stg.nextIn + ' 天') : '满一年啦';
+  text(rightTxt, W - 28, bandY + 10, 9, C.ink2, 'right');
+  addHot(18, bandY, W - 36, 14, function () { openGrowthBookPanel(); });
+}
 function dailyQuestion(day) {
   return DAILY_QUESTIONS[hashStr('q|' + (day || todayKey())) % DAILY_QUESTIONS.length];
 }
@@ -7380,6 +7477,7 @@ var ui = {
   lastBubbleBeat: -1,
   // 生活流水册滚动量（round 27）：面板内拖动，不进存档
   lifeBookScroll: 0,
+  growthScroll: 0,
   // 情绪收纳滚动量（round 34）：面板内拖动，不进存档
   energyScroll: 0,
   // 发呆模式（round 33）：zenStart 为面板打开时刻 Date.now()，zenT 每帧由差值算秒；
@@ -8653,6 +8751,7 @@ function drawHome(t) {
   var idleAct = idleActAt(si, moodState.key, t);
   // 状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
   drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct);
+  drawCompanionStage(cardY);
   // 台词条：情绪事件与待机小动作交替出现（先算好 beat，小红点按钮仍在下面画）
   var barY = cardY + cardH - 56;
   fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
@@ -10556,46 +10655,58 @@ function drawShareSheet(t) {
   fillRR(-2, y0 - 8, W + 4, sheetH + BOT + 10, 22, C.paper);
   text('和好友一起玩', 187, y0 + 24, 15, C.ink, 'center', 'bold');
   text('分享、串门、合拍，都是慢慢来的小事', 187, y0 + 44, 10, C.ink2, 'center');
-  var opts = [
-    { label: '晒小日子', icon: '晒', fn: function () { closeOtherPanels(); doShare('daily'); } },
-    { label: '今日事件', icon: '事', fn: function () { closeOtherPanels(); doShare('event', { e: todayEventIdx() }); } },
-    { label: '节气限定', icon: '节', fn: function () { openTermCard(); } },
-    { label: '表情包', icon: '图', fn: function () { shareSticker(); } },
-    { label: '它的日记', icon: '记', fn: function () { openDiaryPanel(); } },
-    { label: '治愈一刻', icon: '愈', fn: function () { closeOtherPanels(); doShare('calm'); } },
-    { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
-    { label: '发朋友圈', icon: '圈', fn: function () { openMomentPanel(); } },
-    { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
-    { label: '换一换', icon: '换', fn: function () { openExchangePanel(''); } },
-    { label: '今日约定', icon: '约', fn: function () { openTasksPanel(); } },
-    { label: '协力目标', icon: '力', fn: function () { openCoopPanel(); } },
-    { label: '许愿池', icon: '愿', fn: function () { openWishPanel(); } },
-    { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
-    { label: '答案墙', icon: '墙', fn: function () { openWall(); } },
-    { label: '今日合拍', icon: '合', fn: function () { openCompat(''); } },
-    { label: '小邮局', icon: '邮', fn: function () { openMailbox(); } },
-    { label: '故事接龙', icon: '龙', fn: function () { openRelay(); } },
-    { label: '小菇小测验', icon: '测', fn: function () { openQuiz(); } },
-    { label: '本周周报', icon: '周', fn: function () { openReport(); } },
-    { label: '今日挑战', icon: '挑', fn: function () { openChallengePanel(); } },
-    { label: '盲盒许愿', icon: '愿', fn: function () { openLuckyPanel(); } },
-    { label: '默契问答', icon: '默', fn: function () { openCompatQuiz(); } },
-    { label: '四格剧场', icon: '剧', fn: function () { openComicPanel(); } },
-    { label: '我的称号', icon: '称', fn: function () { openTitlesPanel(); } },
-    { label: '慢递胶囊', icon: '递', fn: function () { openCapsulePanel(); } },
-    { label: '晚安卡', icon: '晚', fn: function () { openNightPanel(); } },
-    { label: '一起看日落', icon: '落', fn: function () { openSunsetPanel(); } },
-    { label: '合养小菇', icon: '养', fn: function () { openRaisePanel(); } },
-    { label: '月度手账', icon: '账', fn: function () { openMonthPoster(); } },
-    { label: '年度报告', icon: '年', fn: function () { openYearPoster(); } },
-    { label: '菇友档案', icon: '友', fn: function () { openMatesPanel(); } },
-    { label: '每日一签', icon: '签', fn: function () { openSignPanel(); } },
-    { label: '菇窝装修', icon: '装', fn: function () { openShopPanel(); } },
-    { label: '跨年倒计时', icon: '年', fn: function () { openNyCountdownPanel(); } },
-    { label: '新年愿望瓶', icon: '瓶', fn: function () { openNyWishPanel(); } },
-    { label: '音效与震动', icon: '音', fn: function () { openSettingsPanel(); } },
-    { label: '衣帽间', icon: '衣', fn: function () { openWardrobePanel(); } },
-    { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
+  // 菜单分组：陪伴主线 / 它的小日子 / 社交支线 / 记录与回顾 / 工具。
+  var groups = [
+    { title: '陪伴主线', items: [
+      { label: '今日约定', icon: '约', fn: function () { openTasksPanel(); } },
+      { label: '今日一问', icon: '问', fn: function () { openAnswer(); } },
+      { label: '衣帽间', icon: '衣', fn: function () { openWardrobePanel(); } },
+      { label: '每日一签', icon: '签', fn: function () { openSignPanel(); } },
+      { label: '治愈一刻', icon: '愈', fn: function () { closeOtherPanels(); doShare('calm'); } }
+    ] },
+    { title: '它的小日子', items: [
+      { label: '晒小日子', icon: '晒', fn: function () { closeOtherPanels(); doShare('daily'); } },
+      { label: '今日事件', icon: '事', fn: function () { closeOtherPanels(); doShare('event', { e: todayEventIdx() }); } },
+      { label: '节气限定', icon: '节', fn: function () { openTermCard(); } },
+      { label: '表情包', icon: '图', fn: function () { shareSticker(); } },
+      { label: '明信片', icon: '信', fn: function () { sharePostcard(); } },
+      { label: '发朋友圈', icon: '圈', fn: function () { openMomentPanel(); } },
+      { label: '晚安卡', icon: '晚', fn: function () { openNightPanel(); } },
+      { label: '菇窝装修', icon: '装', fn: function () { openShopPanel(); } },
+      { label: '我的称号', icon: '称', fn: function () { openTitlesPanel(); } },
+      { label: '菇友档案', icon: '友', fn: function () { openMatesPanel(); } },
+      { label: '慢递胶囊', icon: '递', fn: function () { openCapsulePanel(); } },
+      { label: '跨年倒计时', icon: '年', fn: function () { openNyCountdownPanel(); } },
+      { label: '新年愿望瓶', icon: '瓶', fn: function () { openNyWishPanel(); } }
+    ] },
+    { title: '和好友一起玩', items: [
+      { label: '去串门', icon: '访', fn: function () { openVisitCompose(); } },
+      { label: '换一换', icon: '换', fn: function () { openExchangePanel(''); } },
+      { label: '协力目标', icon: '力', fn: function () { openCoopPanel(); } },
+      { label: '许愿池', icon: '愿', fn: function () { openWishPanel(); } },
+      { label: '答案墙', icon: '墙', fn: function () { openWall(); } },
+      { label: '今日合拍', icon: '合', fn: function () { openCompat(''); } },
+      { label: '小邮局', icon: '邮', fn: function () { openMailbox(); } },
+      { label: '故事接龙', icon: '龙', fn: function () { openRelay(); } },
+      { label: '小菇小测验', icon: '测', fn: function () { openQuiz(); } },
+      { label: '今日挑战', icon: '挑', fn: function () { openChallengePanel(); } },
+      { label: '盲盒许愿', icon: '愿', fn: function () { openLuckyPanel(); } },
+      { label: '默契问答', icon: '默', fn: function () { openCompatQuiz(); } },
+      { label: '四格剧场', icon: '剧', fn: function () { openComicPanel(); } },
+      { label: '一起看日落', icon: '落', fn: function () { openSunsetPanel(); } },
+      { label: '合养小菇', icon: '养', fn: function () { openRaisePanel(); } }
+    ] },
+    { title: '记录与回顾', items: [
+      { label: '我们的日子', icon: '册', fn: function () { openGrowthBookPanel(); } },
+      { label: '它的日记', icon: '记', fn: function () { openDiaryPanel(); } },
+      { label: '本周周报', icon: '周', fn: function () { openReport(); } },
+      { label: '月度手账', icon: '账', fn: function () { openMonthPoster(); } },
+      { label: '年度报告', icon: '年', fn: function () { openYearPoster(); } }
+    ] },
+    { title: '工具', items: [
+      { label: '音效与震动', icon: '音', fn: function () { openSettingsPanel(); } },
+      { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
+    ] }
   ];
   // 今日推荐头（round 46）：确定性挑今天最值得晒的 1~2 项，放在 39 项网格之上。
   // 推荐头占 recH 高，gridTop 下移、gridH 相应缩短；39 项网格本身一字不动。
@@ -10621,24 +10732,46 @@ function drawShareSheet(t) {
   var gridTop = y0 + 60 + recH;
   var footerH = 54;
   var gridH = sheetH - 60 - recH - footerH;
-  var rowH = 56;
-  var rows = Math.ceil(opts.length / 3);
-  var contentH = rows * rowH;
+  var headH = 22, itemH = 56;
+  var layout = [];
+  var contentH = 0;
+  for (var gi = 0; gi < groups.length; gi++) {
+    layout.push({ head: true, title: groups[gi].title });
+    contentH += headH;
+    var gItems = groups[gi].items;
+    var gRows = Math.ceil(gItems.length / 3);
+    for (var gr = 0; gr < gRows; gr++) {
+      layout.push({ head: false, cells: gItems.slice(gr * 3, gr * 3 + 3) });
+      contentH += itemH;
+    }
+  }
   var maxScroll = Math.max(0, contentH - gridH);
   ui.shareScroll = clamp(ui.shareScroll || 0, 0, maxScroll);
   ctx.save();
   ctx.beginPath(); ctx.rect(0, gridTop, W, gridH); ctx.clip();
-  for (var i = 0; i < opts.length; i++) {
-    var col = i % 3, row = Math.floor(i / 3);
-    var bx = 16 + col * 117, by = gridTop + row * rowH - ui.shareScroll;
-    if (by + 48 < gridTop - 2 || by > gridTop + gridH + 2) continue;
-    fillRR(bx, by, 109, 48, 14, '#F8F0E5', '#EADCC8', 1);
-    fillRR(bx + 10, by + 10, 28, 28, 9, C.pink);
-    text(opts[i].icon, bx + 24, by + 24, 12, '#FFFFFF', 'center', 'bold');
-    text(opts[i].label, bx + 48, by + 24, 9.5, C.ink, 'left', 'bold');
-    (function (fn) {
-      addHot(bx, by, 109, 48, function () { ui.shareScroll = 0; fn(); });
-    })(opts[i].fn);
+  var ry = gridTop - ui.shareScroll;
+  for (var li = 0; li < layout.length; li++) {
+    var row = layout[li];
+    if (row.head) {
+      if (ry + headH > gridTop - 2 && ry < gridTop + gridH + 2) {
+        text(row.title, 20, ry + 15, 10.5, C.ink2, 'left', 'bold');
+      }
+      ry += headH;
+    } else {
+      for (var ci = 0; ci < row.cells.length; ci++) {
+        var cell = row.cells[ci];
+        var bx = 16 + ci * 117, by = ry;
+        if (by + 48 < gridTop - 2 || by > gridTop + gridH + 2) continue;
+        fillRR(bx, by, 109, 48, 14, '#F8F0E5', '#EADCC8', 1);
+        fillRR(bx + 10, by + 10, 28, 28, 9, C.pink);
+        text(cell.icon, bx + 24, by + 24, 12, '#FFFFFF', 'center', 'bold');
+        text(cell.label, bx + 48, by + 24, 9.5, C.ink, 'left', 'bold');
+        (function (fn) {
+          addHot(bx, by, 109, 48, function () { ui.shareScroll = 0; fn(); });
+        })(cell.fn);
+      }
+      ry += itemH;
+    }
   }
   ctx.restore();
   if (maxScroll > 0) {
@@ -13381,6 +13514,7 @@ function drawPanels(t) {
   else if (ui.panel === 'lastYear') drawLastYearPanel(t);
   else if (ui.panel === 'lifeBook') drawLifeBookPanel(t);
   else if (ui.panel === 'timeline') drawTimelinePanel(t);
+  else if (ui.panel === 'growthBook') drawGrowthBookPanel(t);
   else if (ui.panel === 'energy') drawEnergyPanel(t);
   else if (ui.panel === 'zen') drawZenPanel(t);
   else if (ui.panel === 'followUp') drawFollowUpPanel(t);
