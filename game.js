@@ -6250,6 +6250,39 @@ function drawWeatherFx(wk, x, y, w, h, t) {
   }
 }
 
+// ---------- 氛围光影（round 31）----------
+// 时段 → 天色纱映射表：按真实时钟 slotIndex 给场景罩一层很轻的"天色"。
+// 返回 {top, bottom}（rgba 字符串，叠成从上到下的线性渐变），或 null（不叠）。
+// 纯函数、不读 t/w/h、不分配新对象（返回预写常量）；同小时所有设备一致。
+// 规则：白天三段 si 1/2/3 不叠（保持明亮）；si 0 晨光从上淡入；si 4 地面染橘子色；
+//       si 5 薄暮紫从下起；si 6 安眠，夜场景自己够暗返回 null，其余场景给深夜感；
+//       si 7 或越界返回 null；scene==='night' 且 si>=6 一律返回 null。
+var SCENE_AMBIENT_MORNING = { top: 'rgba(255,214,150,0.14)', bottom: 'rgba(255,214,150,0)' };
+var SCENE_AMBIENT_SUNSET = { top: 'rgba(255,158,104,0)', bottom: 'rgba(255,158,104,0.16)' };
+var SCENE_AMBIENT_DUSK = { top: 'rgba(104,92,150,0)', bottom: 'rgba(104,92,150,0.18)' };
+var SCENE_AMBIENT_NIGHTFALL = { top: 'rgba(64,74,120,0.16)', bottom: 'rgba(64,74,120,0.16)' };
+function sceneAmbientParams(si, scene) {
+  if (si < 0 || si > 7) return null;
+  if (si === 1 || si === 2 || si === 3) return null;
+  if (si >= 6 && scene === 'night') return null;
+  if (si === 0) return SCENE_AMBIENT_MORNING;
+  if (si === 4) return SCENE_AMBIENT_SUNSET;
+  if (si === 5) return SCENE_AMBIENT_DUSK;
+  if (si === 6) return SCENE_AMBIENT_NIGHTFALL;
+  return null; // si === 7
+}
+// 绘制：在 drawScene 的 clip 内、restore 之前画一层从上到下的线性渐变天色纱。
+// 早退优先（白天三段与夜场景 si>=6 直接 return，不创建渐变）。零每帧分配（颜色来自预写常量）。
+function drawSceneAmbient(x, y, w, h, scene) {
+  var ap = sceneAmbientParams(slotIndex(new Date().getHours()), scene);
+  if (!ap) return;
+  var g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, ap.top);
+  g.addColorStop(1, ap.bottom);
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+}
+
 function drawScene(x, y, w, h, scene, t) {
   ctx.save();
   rr(x, y, w, h, 22);
@@ -6403,6 +6436,8 @@ function drawScene(x, y, w, h, scene, t) {
   if (w >= 200) drawWeatherFx(todayWeather(), x, y, w, h, t);
   // 菇窝装修：已摆放的小物件画在场景最上层（clip 之后、描边之前；小图不画避免拥挤）
   if (w >= 200) drawDecoLayer(x, y, w, h, t);
+  // 氛围光影（round 31）：按时辰给场景罩一层很轻的天色纱（缩略图也叠，夹在 clip 内）
+  drawSceneAmbient(x, y, w, h, scene);
   ctx.restore();
   rr(x, y, w, h, 22);
   ctx.strokeStyle = 'rgba(255,255,255,0.8)';
