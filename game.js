@@ -11596,7 +11596,7 @@ function drawShopPanel(t) {
   rr(pvX, pvY, pvW, pvH, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
   // 自行绘制可拖拽物件（读 placedDecos 新格式，带旋转）
   var placed = placedDecos();
-  text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件 · 拖动小物件摆位置', 287, cardY + 54, 8.5, C.ink2, 'right');
+  text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件 · 拖动小物件摆位置', 287, cardY + 198, 8.5, C.ink2, 'right');
   var pvS = Math.max(0.5, Math.min(1.15, pvW / 343));
   for (var pi = 0; pi < placed.length; pi++) {
     var pe = placed[pi];
@@ -11653,9 +11653,9 @@ function drawShopPanel(t) {
     })(pe.id));
   }
   // 列表
-  var top = cardY + 200;
-  var viewH = cardH - 200 - 64;
-  var rowH = 58, contentH = DECOS.length * rowH;
+  var top = cardY + 210;
+  var viewH = cardH - 210 - 64;
+  var rowH = 66, contentH = DECOS.length * rowH;
   ui.shopScroll = clamp(ui.shopScroll || 0, 0, Math.max(0, contentH - viewH));
   ctx.save();
   ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
@@ -11669,52 +11669,52 @@ function drawShopPanel(t) {
     var isPlaced = decoEntryIndex(d.id) >= 0;
     var isSeason = d.season !== undefined;
     var seasonReady = isSeason && seasonDecoReady(d);
-    text(d.name, 108, ry + 18, 11.5, C.ink, 'left', 'bold');
-    text(d.line, 108, ry + 32, 9, C.ink2, 'left');
+    text(d.name, 108, ry + 16, 11.5, C.ink, 'left', 'bold');
+    text(d.line, 108, ry + 30, 9, C.ink2, 'left');
     if (owned) {
-      text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
+      text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 43, 9, '#7AA86F', 'left', 'bold');
       // 家具使用痕（round 50）通道 A：已拥有件下方一行静态「用着的痕迹」小情书（纯文案，零状态零判定）。
-      // review 修复：原行 ry+56 沉出行框（rowH-6=52）会落到下一行色带、且最长句约 170px 穿进右侧按钮列（btnX=248）。
-      // 改用 fitText 限宽 138px + 基线提至 ry+50（盒内留 2px 底距），行高不变。
+      // review 修复：rowH 提至 66（框高 60），状态行 ry+43、痕迹行 ry+54 留 11px 间距不叠字；
+      // fitText 限宽 138px 不穿进右侧按钮列（btnX=248），文本底缘 ry+58.3 在框内。
       var wearLine = DECO_WEAR_LINES[d.id];
-      if (wearLine) text(fitText('用着的痕迹 · ' + wearLine, 138, 8.5), 108, ry + 50, 8.5, '#B0A99A', 'left');
+      if (wearLine) text(fitText('用着的痕迹 · ' + wearLine, 138, 8.5), 108, ry + 54, 8.5, '#B0A99A', 'left');
     } else if (isSeason) {
       // 季节限定小物（round 38）：当季显示免费 · 当季限定，过季显示过季提示
-      if (seasonReady) text('免费 · 当季限定', 108, ry + 46, 9, '#C98A4A', 'left', 'bold');
-      else text('过季了 · ' + seasonDecoCondText(d), 108, ry + 46, 9, '#B0A99A', 'left', 'bold');
+      if (seasonReady) text('免费 · 当季限定', 108, ry + 43, 9, '#C98A4A', 'left', 'bold');
+      else text('过季了 · ' + seasonDecoCondText(d), 108, ry + 43, 9, '#B0A99A', 'left', 'bold');
     } else if (d.nat) {
       // 自然小物（round 32）：未长出来前显示条件短语，不显示价格/重复款行
-      text('自然会有 · ' + natDecoCondText(d), 108, ry + 46, 9, '#8FA08A', 'left', 'bold');
+      text('自然会有 · ' + natDecoCondText(d), 108, ry + 43, 9, '#8FA08A', 'left', 'bold');
     } else {
-      text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 46, 9, '#B06D5F', 'left', 'bold');
+      text(d.dup ? '一只重复款换' : (d.price + ' 菇币'), 108, ry + 43, 9, '#B06D5F', 'left', 'bold');
     }
     // 右侧按钮
     var btnW = 78, btnX = 248;
     if (owned && isPlaced) {
-      drawButton(btnX, ry + 12, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 15, btnW, 30, '收起来', '#EFE4D6', C.ink, 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (owned) {
-      drawButton(btnX, ry + 12, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 15, btnW, 30, '摆进菇窝', '#FFF3DC', '#8A6A3C', 10.5, (function (id) { return function () { togglePlaceDeco(id); }; })(d.id));
     } else if (isSeason) {
       if (seasonReady) {
         // 当季未拥有：免费领取按钮
-        drawButton(btnX, ry + 12, btnW, 30, '领取', '#EAF1E5', '#597A5C', 11, (function (id) { return function () { claimSeasonDeco(id); }; })(d.id));
+        drawButton(btnX, ry + 15, btnW, 30, '领取', '#EAF1E5', '#597A5C', 11, (function (id) { return function () { claimSeasonDeco(id); }; })(d.id));
       } else {
         // 过季：淡灰标签，不注册热点
-        fillRR(btnX, ry + 12 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
-        fillRR(btnX, ry + 12, btnW, 30, 14, '#EAE3D6');
-        text('待它自己来', btnX + btnW / 2, ry + 12 + 15, 10, '#B0A99A', 'center', 'bold');
+        fillRR(btnX, ry + 15 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
+        fillRR(btnX, ry + 15, btnW, 30, 14, '#EAE3D6');
+        text('待它自己来', btnX + btnW / 2, ry + 15 + 15, 10, '#B0A99A', 'center', 'bold');
       }
     } else if (d.nat) {
       // 自然小物未达成：淡灰标签，不注册热点
-      fillRR(btnX, ry + 12 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
-      fillRR(btnX, ry + 12, btnW, 30, 14, '#EAE3D6');
-      text('待它自己来', btnX + btnW / 2, ry + 12 + 15, 10, '#B0A99A', 'center', 'bold');
+      fillRR(btnX, ry + 15 + 2, btnW, 30, 14, 'rgba(94,70,52,0.06)');
+      fillRR(btnX, ry + 15, btnW, 30, 14, '#EAE3D6');
+      text('待它自己来', btnX + btnW / 2, ry + 15 + 15, 10, '#B0A99A', 'center', 'bold');
     } else if (d.dup) {
       var canDup = dupCaps().length > 0;
-      drawButton(btnX, ry + 12, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 15, btnW, 30, canDup ? '用重复款换' : '需重复款', canDup ? '#F8E9E1' : '#EAE3D6', canDup ? '#B06D5F' : '#B0A99A', 10, (function (id) { return function () { buyDeco(id); }; })(d.id));
     } else {
       var canBuy = state.coins >= d.price;
-      drawButton(btnX, ry + 12, btnW, 30, canBuy ? '买下来' : '菇币不足', canBuy ? '#F8E9E1' : '#EAE3D6', canBuy ? '#B06D5F' : '#B0A99A', 10.5, (function (id) { return function () { buyDeco(id); }; })(d.id));
+      drawButton(btnX, ry + 15, btnW, 30, canBuy ? '买下来' : '菇币不足', canBuy ? '#F8E9E1' : '#EAE3D6', canBuy ? '#B06D5F' : '#B0A99A', 10.5, (function (id) { return function () { buyDeco(id); }; })(d.id));
     }
   }
   ctx.restore();
