@@ -141,6 +141,21 @@ var SIT_LINES = [
   '就用这个姿势待一会儿'
 ];
 
+// 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉、不互动、不进存档。
+//   slots  = 可出现的时段（slotIndex 0-7）；seasons = 可出现的月份（1-12）。
+//   同天同时段同设备一致（hashStr 派生），漂过即走，不打扰、不奖励、不上分享卡。
+var ENCOUNTERS = [
+  { k: 'butterfly', name: '蝴蝶', slots: [2, 3, 4], seasons: [3, 4, 5, 6, 7, 8], line: '一只蝴蝶路过，又飞走了' },
+  { k: 'leaf',      name: '落叶', slots: [4, 5],     seasons: [9, 10, 11],     line: '风送来一片秋天' },
+  { k: 'firefly',   name: '萤火虫', slots: [6, 7, 0], seasons: [6, 7, 8],       line: '夜里一点一点的小光' },
+  { k: 'bird',      name: '小鸟', slots: [1, 2, 3], seasons: [3, 4, 5],        line: '一只小鸟停下来歪了歪头' },
+  { k: 'snowflake', name: '雪花', slots: [6, 7, 0], seasons: [12, 1, 2],      line: '一片雪落在帽子上又化了' },
+  { k: 'petal',     name: '花瓣', slots: [2, 3],     seasons: [3, 4],         line: '风一吹，下了一阵花雨' }
+];
+// 路过奇遇节律：每 ENCOUNTER_INTERVAL 秒判一次是否该冒一只；冒出后漂 ENCOUNTER_LIFE 秒自行消失。
+var ENCOUNTER_INTERVAL = 30;
+var ENCOUNTER_LIFE = 12;
+
 // 发呆模式（round 33）：12 秒一轮的呼吸引导节律——吸 4s / 停 2s / 呼 4s / 停 2s。
 // zenPhaseR(p) 是显式四段线性插值：p ∈ [0,1] 对应一轮 12 秒里的相位，
 //   0..1/6（吸 4s 占 4/12=1/3 的一半？这里定 0..1/6 为吸气段，1/6..1/3 保持，1/3..2/3 呼气，2/3..1 保持）
@@ -6383,7 +6398,10 @@ var ui = {
   // 发呆模式（round 33）：zenStart 为面板打开时刻 Date.now()，zenT 每帧由差值算秒；
   // 不进 frame 衰减块、不进 state、不进 todaySnapshot。
   zenStart: 0,
-  zenT: 0
+  zenT: 0,
+  // 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉、不互动、不进存档。
+  // 仅首页且无面板时活跃；复用 _encounterCache 单对象，不活跃时置 null。
+  encounterState: null
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -7717,6 +7735,8 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   drawHomeMoodBubble(t, si, mx, my, ms, cardY);
   // 离线时间胶囊（round 22）：未读时蘑菇脚边画一张小纸条 + 呼吸红点；读过后收进面板不再悬浮
   drawHomeAwaitNote(t, mx, my, ms, cardY);
+  // 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉不互动，仅首页且无面板时。
+  drawHomeEncounter(t, si, cardY);
 }
 // 首页门口小纸条：未读时画一张米白小纸条在蘑菇右脚边，带轻微上下浮动 + 呼吸红点
 // 放在场景卡内右上低处（mx+58, my+44），不挡今日一问入口（cardY+66, h=22）与来客 pill
@@ -7743,6 +7763,131 @@ function drawHomeAwaitNote(t, mx, my, ms, cardY) {
   ctx.beginPath(); ctx.arc(nx + 20, ny + 4, Math.max(1.5, rr), 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   addHot(nx - 4, ny - 4, 32, 22, function () { openAwaitNotePanel(); });
+}
+
+// 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡。
+//   仅首页且无面板时活跃（ui.tab==='home' && !ui.panel），不进存档、不进分享卡、不进 todaySnapshot。
+//   出现与漂移全部 hashStr(todayKey + 遇 beat) 确定性派生 —— 同天同时段所有设备看到同一只、同一条路径。
+//   生命推进照 walk 系/天气系的做法：把 t（anim.t 秒）记到 state.lastT，用差值做 dt，clamp 到 0..0.1 防跳帧爆冲。
+//   零分配：活跃时 ui.encounterState 指向复用单对象 _encounterCache（只改字段），不活跃置 null。
+//   无热点：纯路过，不与摸菇/气泡/物件热点抢占命中。
+var _encounterCache = { kind: '', name: '', t: 0, x: 0, y: 0, vx: 0, vy: 0, line: '', lastT: 0, beat: -1 };
+function drawHomeEncounter(t, si, cardY) {
+  // 首页且无面板才出现（面板开时冻结而非清空 —— 关掉面板它还在原处继续漂，不突兀）
+  if (ui.panel) return;
+  var es = ui.encounterState;
+  var now = new Date();
+  var mon = now.getMonth() + 1;
+  if (!es) {
+    // 该冒一只了吗：每 ENCOUNTER_INTERVAL 秒一拍，一拍只判一次（beat 守门，照气泡 lastBubbleBeat 模式）。
+    //   判过就算不冒也记 beat —— 避免拍到中途切面板再回来同拍重判。
+    var beat = Math.floor(t / ENCOUNTER_INTERVAL);
+    if (beat !== _encounterCache.beat) {
+      _encounterCache.beat = beat;
+      var h = hashStr(todayKey() + '|encounter|' + si + '|' + beat);
+      if ((h % 3) < 2) {
+        // 按当前时段 + 真实月份筛出今天可能的生灵，hash 确定性挑一只
+        var matches = [];
+        for (var ei = 0; ei < ENCOUNTERS.length; ei++) {
+          var en = ENCOUNTERS[ei];
+          if (en.slots.indexOf(si) >= 0 && en.seasons.indexOf(mon) >= 0) matches.push(en);
+        }
+        if (matches.length) {
+          var pick = matches[h % matches.length];
+          var edge = hashStr(todayKey() + '|encounter|' + si + '|' + beat + '|edge') % 2; // 0 左缘 1 右缘
+          var yFrac = hashStr(todayKey() + '|encounter|' + si + '|' + beat + '|y') % 100 / 100;
+          var startX = edge === 0 ? 24 : 351;
+          var startY = cardY + 30 + yFrac * 60; // 场景卡上部活动带
+          // 漂移速度：向对侧 8~16 px/s，纵向小幅起伏 ±6 px/s
+          var vx = (8 + (h % 9)) * (edge === 0 ? 1 : -1);
+          var vy = ((hashStr(todayKey() + '|encounter|' + si + '|' + beat + '|vy') % 13) - 6);
+          _encounterCache.kind = pick.k;
+          _encounterCache.name = pick.name;
+          _encounterCache.t = ENCOUNTER_LIFE;
+          _encounterCache.x = startX;
+          _encounterCache.y = startY;
+          _encounterCache.vx = vx;
+          _encounterCache.vy = vy;
+          _encounterCache.line = pick.line;
+          _encounterCache.lastT = t;
+          ui.encounterState = _encounterCache; // 活跃：指向复用对象（不分配）
+        }
+      }
+    }
+  } else {
+    // 生命中：dt 由 t 差值推，clamp 0..0.1 防跳帧爆冲；到 0 清空回 null（不活跃不持对象）
+    var dt = t - es.lastT;
+    if (!(dt > 0)) dt = 0;
+    if (dt > 0.1) dt = 0.1;
+    es.lastT = t;
+    es.t -= dt;
+    es.x += es.vx * dt;
+    es.y += es.vy * dt;
+    if (es.t <= 0) { ui.encounterState = null; return; }
+    // 画这只小生灵：t 作微动相位（翅膀/摆动/明暗同帧率下不漂移）
+    var et = t;
+    ctx.save();
+    ctx.translate(es.x, es.y);
+    if (es.kind === 'butterfly') {
+      // 两片翅膀轻拍 + 圆身
+      var flap = Math.sin(et * 10) * 0.5 + 0.5;
+      ctx.fillStyle = '#E8A87C';
+      ctx.beginPath();
+      ctx.ellipse(-4, 0, 4, 3 + flap * 2, -0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(4, 0, 4, 3 + flap * 2, 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6B4F3A';
+      ctx.beginPath(); ctx.ellipse(0, 0, 1, 3, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (es.kind === 'leaf') {
+      // 一片带弧度的小叶 + 缓慢摇摆旋转
+      ctx.rotate(Math.sin(et * 1.2) * 0.5);
+      ctx.fillStyle = '#D89B6A';
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.quadraticCurveTo(4, 0, 0, 5);
+      ctx.quadraticCurveTo(-4, 0, 0, -5);
+      ctx.fill();
+      ctx.strokeStyle = '#B07B4F'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.stroke();
+    } else if (es.kind === 'firefly') {
+      // 暗夜里一点一点的小光：呼吸明暗 + 一圈柔晕
+      var glow = 0.35 + 0.5 * Math.abs(Math.sin(et * 3));
+      ctx.globalAlpha = glow * 0.25;
+      ctx.fillStyle = '#F5E9A8';
+      ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = glow;
+      ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (es.kind === 'bird') {
+      // 小小的「m」字飞鸟：两瓣翅膀轻扑
+      var wing = Math.sin(et * 8) * 2;
+      ctx.strokeStyle = '#7A8B99'; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-6, 1 + wing * 0.5);
+      ctx.quadraticCurveTo(-3, -2 - wing, 0, 0);
+      ctx.quadraticCurveTo(3, -2 - wing, 6, 1 + wing * 0.5);
+      ctx.stroke();
+    } else if (es.kind === 'snowflake') {
+      // 六瓣小雪花：细 spokes
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1;
+      for (var sp = 0; sp < 6; sp++) {
+        var ang = sp * Math.PI / 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(ang) * 4, Math.sin(ang) * 4);
+        ctx.stroke();
+      }
+    } else if (es.kind === 'petal') {
+      // 小花瓣：椭圆身 + 左右轻摆
+      var sway = Math.sin(et * 2) * 0.35;
+      ctx.rotate(sway);
+      ctx.fillStyle = '#F2B8C6';
+      ctx.beginPath(); ctx.ellipse(0, 0, 2.5, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#EDD3DA';
+      ctx.beginPath(); ctx.ellipse(2.8, 1, 2, 3, 0.4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
 }
 
 // 首页伙伴小菇：当天确定性出场阵容（hashStr 选定），两侧错落待机；有串门好友时只出 1 只且挪位避让。
