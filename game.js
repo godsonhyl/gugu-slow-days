@@ -8039,6 +8039,12 @@ function drawHomeEncounter(t, si, cardY) {
   }
 }
 
+// 两只共处小动作（round 40）：solo 各玩各的（原样）/ sit 并排坐 / bump 碰伞跳一跳 / lean 靠一下。
+// 每 2 个待机拍按 (当天, 时段, 拍/2) 确定性选一次——同天同时段同拍所有设备一致。
+var BUDDY_TOGETHER = ['solo', 'sit', 'bump', 'lean'];
+function buddyTogetherMode(td, si, beat) {
+  return BUDDY_TOGETHER[hashStr(td + '|buddyto|' + si + '|' + Math.floor(beat / 2)) % BUDDY_TOGETHER.length];
+}
 // 首页伙伴小菇：当天确定性出场阵容（hashStr 选定），两侧错落待机；有串门好友时只出 1 只且挪位避让。
 function drawHomeBuddies(t, si, mx, my, ms, cardY) {
   if (!state.owned || state.owned.length <= 1) return;
@@ -8070,6 +8076,9 @@ function drawHomeBuddies(t, si, mx, my, ms, cardY) {
   // 两侧偏下位置（相对主菇）：避开今日一问入口 cardY+66（在场景框内底部，小菇偏下不撞）
   var bs = Math.max(0.45, ms * 0.6);
   var beat = Math.floor(t / IDLE_PERIOD);
+  // 两只共处（round 40）：仅当真正两只伙伴（无来客）时按 buddyTogetherMode 选动作；
+  // 单只/有客一律 'solo' → 走原样位置与待机（与原版本逐字节一致）。
+  var together = picked.length >= 2 ? buddyTogetherMode(td, si, beat) : 'solo';
   for (var p = 0; p < picked.length; p++) {
     var bx, by;
     if (hasGuest) { bx = mx - 104; by = my + 30; }
@@ -8077,7 +8086,25 @@ function drawHomeBuddies(t, si, mx, my, ms, cardY) {
     else { bx = mx + 110; by = my + 38; }
     // 各自确定性待机动作（复用 IDLE_ACTS 池，按当天+拍+cap 哈希挑）
     var actK = IDLE_ACTS[(hashStr(td + '|buddy|' + picked[p].id + '|' + Math.floor(beat / 2)) % IDLE_ACTS.length)].k;
-    var opts = wearOpts({ prop: '', mood: 'happy', idle: actK, idlePhase: (t / IDLE_PERIOD) % 1 });
+    var idleK = actK;
+    var idlePhase = (t / IDLE_PERIOD) % 1;
+    var sits = 0;
+    if (together !== 'solo') {
+      if (together === 'sit') {
+        // 并排坐：两只靠拢同一高度，坐姿（drawMushroom 的 sit → scaleY 0.86 + 底部对齐）
+        bx = (p === 0) ? mx - 72 : mx + 82; by = my + 36; sits = 1;
+      } else if (together === 'bump') {
+        // 碰伞：两只稍靠拢，都用 bounce 跳，相位错开半拍交替顶伞
+        bx = (p === 0) ? mx - 88 : mx + 98; by = my + 32;
+        idleK = 'bounce'; idlePhase = ((t / IDLE_PERIOD) + (p ? 0.5 : 0)) % 1;
+      } else if (together === 'lean') {
+        // 靠一下：两只靠拢，右边那只轻轻歪靠（sway），左边保持原待机
+        bx = (p === 0) ? mx - 84 : mx + 76; by = my + 34;
+        if (p === 1) idleK = 'sway';
+      }
+    }
+    var opts = wearOpts({ prop: '', mood: 'happy', idle: idleK, idlePhase: idlePhase });
+    if (sits) opts.sit = 1;
     drawMushroom(bx, by, bs, picked[p], t + (p ? 1.1 : 0.7), opts);
   }
 }
