@@ -8385,8 +8385,8 @@ function drawHomeGarden(t, cardY, cardH) {
   var td = todayKey();
   var pots = Array.isArray(state.garden) ? state.garden : [];
   for (var i = 0; i < 2; i++) {
-    // 盆位：右下贴边、台词条（cardY+cardH-56 起 44 高）上方留 ~10px，避免重叠
-    var gx = 298 + i * 34, gy = cardY + cardH - 70;
+    // 盆位：右下贴边、整只陶盆（potTop=gy+10，盆底 gy+23）落在台词条（cardY+cardH-56）上方留 ~4px
+    var gx = 298 + i * 34, gy = cardY + cardH - 88;
     var g = pots[i];
     var stage = g ? gardenStage(g, td) : -1;
     // 今天浇过 → 盆土深色湿润；隔天没浇 → 灰调 + 「有点渴了」
@@ -8467,7 +8467,7 @@ function drawHomeGarden(t, cardY, cardH) {
       var _atWindow = _ws && _ws.toSpot && _ws.toSpot.k === 'window';
       if (!_atWindow) {
         (function (idx, hx, hy) {
-          addHot(hx - 14, hy - 22, 28, 20, function () { gardenTap(idx); });
+          addHot(hx - 14, hy - 22, 28, 44, function () { gardenTap(idx); });
         })(i, gx, gy);
       }
     }
@@ -9786,12 +9786,12 @@ function drawShareSheet(t) {
   var recH = recPicks.length ? 56 : 0;
   var recY = y0 + 60;
   if (recH) {
-    text('今日推荐', 30, recY + 18, 11, C.ink, 'left', 'bold');
-    // 推荐卡：暖色底突出，比 39 项格子略大；1 个居中偏左、2 个并排
-    var cardW = 150, cardH2 = 38, cardY2 = recY + 8;
+    text('今日推荐', 30, recY + 27, 11, C.ink, 'left', 'bold');
+    // 推荐卡：暖色底突出，横向排布在标题右侧；W=375 内最多 2 张，右边距留 11px
+    var cardW = 138, cardH2 = 38, cardY2 = recY + 8;
     var n = recPicks.length;
     for (var ri = 0; ri < n; ri++) {
-      var rx = n === 1 ? 115 : (110 + ri * 160);
+      var rx = 80 + ri * (cardW + 8);
       fillRR(rx, cardY2, cardW, cardH2, 12, '#FFF3DC', '#F0DFC0', 1);
       fillRR(rx + 8, cardY2 + 7, 24, 24, 8, C.pink);
       text(recPicks[ri].icon, rx + 20, cardY2 + 19, 11, '#FFFFFF', 'center', 'bold');
