@@ -2118,6 +2118,55 @@ function closeOtherPanels() {
   ui.raiseIncoming = null;
 }
 function openShareSheet() { closeOtherPanels(); ui.shareScroll = 0; ui.panel = 'share'; }
+// 分享友好化（round 46）：首页「晒这一刻」轻入口——直接 doShare('moment')，不弹层不进网格。
+// extra 带上今天能晒的内容（cap/事件/答题/节气），doShare 内部对 shareAppMessage 不可用已 toast 兜底。
+function shareThisMoment() {
+  closeOtherPanels();
+  var td = todayKey();
+  var extra = { cap: state.active || 'blue', d: td, e: todayEventIdx() };
+  var ans = (state.dailyAnswers && state.dailyAnswers[td]) || '';
+  if (ans) extra.a = cleanText(ans, 24);
+  var tm = termFor();
+  if (tm) extra.md = tm.md;
+  doShare('moment', extra);
+}
+// 晒一晒「今日推荐」（round 46）：确定性挑今天最值得晒的 1~2 项，放在 39 项网格之上。
+// 按今天的状态优先级命中即取，最多 2 个不重复；全无则 fallback 一个「晒这一刻」。每项 {label,icon,fn} 与 opts 同构。
+function shareTodayPicks() {
+  var td = todayKey();
+  var picks = [];
+  // 1. bond 当天刚到 8 的倍数 → 亲近升级
+  if (state.petCount > 0 && state.petCount % 8 === 0) {
+    picks.push({ label: '✦ 亲近升级', icon: '升', fn: function () { ui.shareScroll = 0; closeOtherPanels(); doShare('daily'); } });
+  }
+  // 2. 今天答过题 → 今日一问
+  var ans = (state.dailyAnswers && state.dailyAnswers[td]) || '';
+  if (ans) {
+    picks.push({ label: '今日一问', icon: '问', fn: function () { ui.shareScroll = 0; closeOtherPanels(); doShare('answer', { a: ans }); } });
+  }
+  // 3. 今天有节气 → 节气卡
+  var tm = termFor();
+  if (tm && picks.length < 2) {
+    picks.push({ label: '节气卡', icon: '节', fn: function () { ui.shareScroll = 0; closeOtherPanels(); openTermCard(); } });
+  }
+  // 4. 今天有花开了（R45 garden stage===3）
+  if (picks.length < 2 && Array.isArray(state.garden)) {
+    var bloomed = false;
+    for (var gi = 0; gi < state.garden.length; gi++) {
+      if (state.garden[gi] && gardenStage(state.garden[gi], td) >= 3) { bloomed = true; break; }
+    }
+    if (bloomed) picks.push({ label: '✿ 花开啦', icon: '花', fn: function () { ui.shareScroll = 0; closeOtherPanels(); doShare('daily'); } });
+  }
+  // 5. 今天完成今日挑战
+  if (picks.length < 2 && challengeDoneToday()) {
+    picks.push({ label: '今日挑战', icon: '挑', fn: function () { ui.shareScroll = 0; closeOtherPanels(); openChallengePanel(); } });
+  }
+  // 6. fallback：晒这一刻
+  if (!picks.length) {
+    picks.push({ label: '晒这一刻', icon: '晒', fn: function () { ui.shareScroll = 0; closeOtherPanels(); shareThisMoment(); } });
+  }
+  return picks.slice(0, 2);
+}
 function openReport() { closeOtherPanels(); ui.panel = 'report'; }
 function openAnswer() {
   var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
@@ -8768,6 +8817,11 @@ function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
   fillRR(28, ty + 34, 104, 18, 9, 'rgba(255,253,249,0.92)', '#EADCC8', 1);
   text('☁ 发呆一会儿', 80, ty + 43, 9, '#7A6353', 'center', 'bold');
   addHot(28, ty + 34, 104, 18, function () { openZenPanel(); });
+  // 分享轻入口（round 46）：紧挨发呆 chip 右侧，一键晒「此刻」（doShare('moment')），
+  // 不进晒一晒网格、不弹层。x=136 紧接发呆 chip(28+104=132) 留 4px，右边界 240 不碰圆点行(ty+62)。
+  fillRR(136, ty + 34, 104, 18, 9, '#F8E9E1', '#EAD3C8', 1);
+  text('✈ 晒这一刻', 188, ty + 43, 9, '#B06D5F', 'center', 'bold');
+  addHot(136, ty + 34, 104, 18, function () { shareThisMoment(); });
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(38, ty + 62); ctx.lineTo(337, ty + 62); ctx.stroke();
   for (var i = 0; i < SLOTS.length; i++) {
@@ -9726,9 +9780,30 @@ function drawShareSheet(t) {
     { label: '衣帽间', icon: '衣', fn: function () { openWardrobePanel(); } },
     { label: '分享码', icon: '码', fn: function () { openQrCard(); } }
   ];
-  var gridTop = y0 + 60;
+  // 今日推荐头（round 46）：确定性挑今天最值得晒的 1~2 项，放在 39 项网格之上。
+  // 推荐头占 recH 高，gridTop 下移、gridH 相应缩短；39 项网格本身一字不动。
+  var recPicks = shareTodayPicks();
+  var recH = recPicks.length ? 56 : 0;
+  var recY = y0 + 60;
+  if (recH) {
+    text('今日推荐', 30, recY + 18, 11, C.ink, 'left', 'bold');
+    // 推荐卡：暖色底突出，比 39 项格子略大；1 个居中偏左、2 个并排
+    var cardW = 150, cardH2 = 38, cardY2 = recY + 8;
+    var n = recPicks.length;
+    for (var ri = 0; ri < n; ri++) {
+      var rx = n === 1 ? 115 : (110 + ri * 160);
+      fillRR(rx, cardY2, cardW, cardH2, 12, '#FFF3DC', '#F0DFC0', 1);
+      fillRR(rx + 8, cardY2 + 7, 24, 24, 8, C.pink);
+      text(recPicks[ri].icon, rx + 20, cardY2 + 19, 11, '#FFFFFF', 'center', 'bold');
+      text(recPicks[ri].label, rx + 38, cardY2 + 19, 11, '#8A6A3C', 'left', 'bold');
+      (function (rfn) {
+        addHot(rx, cardY2, cardW, cardH2, function () { ui.shareScroll = 0; rfn(); });
+      })(recPicks[ri].fn);
+    }
+  }
+  var gridTop = y0 + 60 + recH;
   var footerH = 54;
-  var gridH = sheetH - 60 - footerH;
+  var gridH = sheetH - 60 - recH - footerH;
   var rowH = 56;
   var rows = Math.ceil(opts.length / 3);
   var contentH = rows * rowH;
