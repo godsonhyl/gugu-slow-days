@@ -140,6 +140,38 @@ var PET_LINES = [
   '它把今天的好心情分给你了'
 ];
 
+// ---------- 离线时间胶囊（round 22）----------
+// 离开期间它一直在等你回来：按离开天数分四档确定性生成一句「等你的话」。
+// 同一次离开（from→to）在同设备上文案一致；语气从「打了个盹」逐渐变「数完所有云的形状」。
+// 每句 ≤20 字，档位内选择用 hashStr('wait|'+fromDay+'|'+toDay) % 档位长度。
+var WAIT_LINES = [
+  // 1 天：偷懒打盹的小情绪
+  ['偷偷打了个小盹', '你不在，云都少了一朵', '等你的时候，风很轻', '它一直竖着耳朵听'],
+  // 2-3 天：开始认真等
+  ['把门开了一条缝等你', '数了三朵云，你还没来', '它把小被子叠了又叠', '门口的小石头都摸亮了'],
+  // 4-7 天：等得有点久了
+  ['数完了所有云的形状', '它一直守在门口的台阶', '月亮圆了又缺，你还差一点', '把等你写成了小小的诗'],
+  // 8+ 天：等你等到心都软了
+  ['门一直开着，灯一直亮', '它一直一直都在等你回来', '等你等到帽尖都垂下来了', '把日子过成了等你的样子']
+];
+// 按离开天数选档（gap = dayDiff(from, to) - 1，即真正错过的天数）
+function waitTierFor(gap) {
+  var g = gap || 0;
+  if (!isFinite(g) || g <= 0) return 0;
+  if (g === 1) return 0;
+  if (g <= 3) return 1;
+  if (g <= 7) return 2;
+  return 3;
+}
+// 取一句等待文案：同一次离开（from→to）同设备一致；坏日期（gap 非法）兜底回到第 1 档
+function waitLineFor(fromDay, toDay) {
+  var from = fromDay || '';
+  var to = toDay || todayKey();
+  var seed = hashStr('wait|' + from + '|' + to);
+  var tier = waitTierFor(dayDiff(from, to) - 1);
+  return WAIT_LINES[tier][seed % WAIT_LINES[tier].length];
+}
+
 // ---------- 拎起 / 抱抱 / 衣帽间（round 12）----------
 // 拎起时的台词池（按当天 beat 确定性取）
 var LIFT_LINES = [
@@ -1164,7 +1196,10 @@ function liveMood(si, skipTransient) {
   if (!skipTransient && typeof ui !== 'undefined' && ui && ui.petGlow > 0) return { key: 'happy', label: '开心', face: 'happy', why: '刚刚被摸了摸头，帽尖还在轻轻晃', ev: true };
   if (slot.mKey === 'sleepy') return { key: 'sleepy', label: slot.mood, face: 'sleepy', why: slot.act };
   if (currentGuest()) return { key: 'happy', label: '好客', face: 'happy', why: '今天有朋友来串门，它开心地团团转', ev: true };
-  if (state.missedDay === td && (state.missedGap || 0) > 0) return { key: 'miss', label: '想你', face: 'miss', why: '好几天没见啦，它一直竖着耳朵等你的脚步声', ev: true };
+  if (state.missedDay === td && (state.missedGap || 0) > 0) {
+    var aw = (state.awaitNote && !state.awaitNote.read && state.awaitNote.d === td && state.awaitNote.mini) ? state.awaitNote.mini : '好几天没见啦，它一直竖着耳朵等你的脚步声';
+    return { key: 'miss', label: '想你', face: 'miss', why: aw, ev: true };
+  }
   if (state.dailyAnswers && state.dailyAnswers[td]) return { key: 'happy', label: '满足', face: 'happy', why: '今天想说的话，已经被好好收进帽子里了', ev: true };
   var st = (state.dailyStats && state.dailyStats[td]) || {};
   if ((st.pets || 0) >= 3) return { key: 'happy', label: '开心', face: 'happy', why: '今天被好好陪过了，脚步都是轻的', ev: true };
@@ -3495,6 +3530,7 @@ var state = {
   pendingMissed: null,
   missedDay: '',
   missedGap: 0,
+  awaitNote: null,
   claimedGifts: [],
   visits: [],
   dailyAnswers: {},
@@ -3601,6 +3637,17 @@ if (!state.nyWish || typeof state.nyWish !== 'object') state.nyWish = null;
 if (!state.pendingMissed || typeof state.pendingMissed !== 'object' || !Array.isArray(state.pendingMissed.days)) state.pendingMissed = null;
 if (typeof state.missedDay !== 'string') state.missedDay = '';
 if (typeof state.missedGap !== 'number' || state.missedGap < 0) state.missedGap = 0;
+// 离线时间胶囊（round 22）归一化：非对象 / 缺 d → null
+if (state.awaitNote && typeof state.awaitNote === 'object' && typeof state.awaitNote.d === 'string' && state.awaitNote.d) {
+  if (typeof state.awaitNote.read !== 'boolean') state.awaitNote.read = false;
+  if (typeof state.awaitNote.gap !== 'number' || state.awaitNote.gap < 0) state.awaitNote.gap = 0;
+  if (typeof state.awaitNote.from !== 'string') state.awaitNote.from = '';
+  if (typeof state.awaitNote.mini !== 'string') state.awaitNote.mini = '';
+  if (!Array.isArray(state.awaitNote.picks)) state.awaitNote.picks = [];
+  else state.awaitNote.picks = state.awaitNote.picks.filter(function (s) { return typeof s === 'string' && s; }).slice(0, 2);
+} else {
+  state.awaitNote = null;
+}
 if (!Array.isArray(state.mornings)) state.mornings = [];
 else state.mornings = state.mornings.filter(function (m) { return m && typeof m === 'object' && m.id; });
 if (typeof state.sfxOn !== 'boolean') state.sfxOn = true;
@@ -3739,6 +3786,7 @@ function shareTitle(kind, extra) {
   if (kind === 'diary') return '看看 ' + cap.name + ' 今天慢慢过完的一天';
   if (kind === 'calm') return cap.name + ' 的安静片刻，不赶时间也很好';
   if (kind === 'missed') return '我不在的 ' + (extra.n || 1) + ' 天，' + cap.name + ' 也有好好过日子';
+  if (kind === 'await') return '我离开的 ' + (extra.n || 1) + ' 天，' + cap.name + ' 一直在等我';
   if (kind === 'daily') return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
   return '我的 ' + cap.name + ' 正在' + slot.name + '，来陪它坐一会儿吧';
 }
@@ -4072,7 +4120,7 @@ function drawQR(x, y, size, text, color) {
   return true;
 }
 // 二维码内的紧凑分享口令：GUGU1:scene=...&cap=...&d=...（总量控制在 96 字节内，二维码最多 version 5，保证小尺寸可扫）
-var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc'];
+var QR_FIELD_KEYS = ['gid', 'lid', 'wid', 'xid', 'rid', 'qid', 'ch', 'goal', 'wk', 'rc', 'wcap', 'want', 'with', 'host', 'id', 'md', 'ny', 'open', 'ev', 'ei', 'qi', 'e', 'pct', 'mine', 'acts', 'ans', 'days', 'm', 'act', 'a', 'next', 'line', 'lines', 'msg', 'wish', 'text', 'u', 'nm', 'did', 'dc', 'n'];
 var QR_SHORT_KEYS = { line: 1, msg: 1, text: 1, a: 1, wish: 1, lines: 1, next: 1, nm: 1 };
 function qrShareQuery(kind, extra, fullQuery) {
   extra = extra || {};
@@ -4472,6 +4520,16 @@ function shareCardKindDailyDiary(spec, kind, extra, h) {
     spec.title = '你不在时，' + active.name + ' 也在慢慢过';
     spec.sub = (mfirst ? (mfirst.label || '') + ' · ' : '') + mpick.title + ' · ' + mpick.line;
     spec.note = '错过了 ' + (extra.n || (state.pendingMissed && state.pendingMissed.missed) || 1) + ' 天，它每天都有好好过日子';
+    return true;
+  }
+  if (kind === 'await') {
+    var awMini = (state.awaitNote && state.awaitNote.mini) ? state.awaitNote.mini : waitLineFor(state.awaitNote && state.awaitNote.from, todayKey());
+    spec.scene = 'morning';
+    spec.tag = '它一直在等你';
+    spec.title = '你不在的 ' + (extra.n || 1) + ' 天里，' + active.name + ' 在等你';
+    spec.sub = awMini || '它一直一直都在等你回来';
+    spec.note = '点开看看它留给你的小纸条';
+    spec.caps = single(activeId, wearOpts({ mood: 'miss', prop: 'note' }));
     return true;
   }
   if (kind === 'letter' || kind === 'letterReply') {
@@ -5154,6 +5212,27 @@ function dailyRefresh() {
       state.missedDay = '';
       state.missedGap = 0;
     }
+    // 离线时间胶囊（round 22）：上次打开与今天不相邻时，门口留一张小纸条
+    // 与补录（missed）共存：补录说「它自己过了什么」（第三人称），纸条说「它一直在等你」（第二人称）
+    var awaitGap = prevOpen ? (dayDiff(prevOpen, td) - 1) : 0;
+    if (awaitGap >= 1) {
+      var aMini = waitLineFor(prevOpen, td);
+      var aPicks = [];
+      try {
+        var es = diaryEntries(td);
+        var pa = hashStr(td + '|await1') % es.length;
+        aPicks.push((es[pa] && es[pa].title) ? (es[pa].title + ' · ' + es[pa].line) : '');
+        var pb = 3 + hashStr(td + '|await2') % Math.max(1, es.length - 3);
+        if (es[pb] && es[pb].title) aPicks.push(es[pb].title + ' · ' + es[pb].line);
+      } catch (e) {}
+      aPicks = aPicks.filter(function (s) { return !!s; }).slice(0, 2);
+      state.awaitNote = { d: td, gap: awaitGap, from: prevOpen || '', mini: aMini, picks: aPicks, read: false };
+      if (tipOnce('await:' + td)) {
+        pushMoment('你不在的日子里', '离开 ' + awaitGap + ' 天 · 门口有一张小纸条', state.active || 'blue', 'await', { n: awaitGap });
+      }
+    } else if (state.awaitNote && state.awaitNote.d !== td) {
+      state.awaitNote = null;
+    }
     state.freeDraw = true;
     state.adCoinUsed = 0;
     state.adNoteUsed = 0;
@@ -5179,6 +5258,8 @@ function dailyRefresh() {
     if (state.sunset && state.sunset.d !== td) state.sunset = null;
     if (state.lucky && state.lucky.d !== td) state.lucky = null;
     if (state.nestSent && state.nestSent.d !== td) state.nestSent = null;
+    // 离线时间胶囊只在当天有效：次日清掉过期条目
+    if (state.awaitNote && state.awaitNote.d !== td) state.awaitNote = null;
     // 跨年愿望瓶只在窗口内有效
     if (state.nyWish && !nyWindow()) state.nyWish = null;
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
@@ -5194,7 +5275,7 @@ function dailyRefresh() {
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
       for (var tk in state.tips) {
-        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0 || tk.indexOf('missed:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0 || tk.indexOf('missed:') === 0 || tk.indexOf('await:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
     // 补上昨天及更早未及回复的便签（AI 请求仍挂着的 note.aiPend 也在此兜底落本地回信）
@@ -6355,6 +6436,34 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   // 多只同屏：已收集超过 1 只时，主菇旁补画最多 2 只「伙伴小菇」溜达待机。
   // 纯视觉生命感：无热点、不挡来客/今日一问位置；主菇被拎起时伙伴照常留守原地。
   drawHomeBuddies(t, si, mx, my, ms, cardY);
+  // 离线时间胶囊（round 22）：未读时蘑菇脚边画一张小纸条 + 呼吸红点；读过后收进面板不再悬浮
+  drawHomeAwaitNote(t, mx, my, ms, cardY);
+}
+// 首页门口小纸条：未读时画一张米白小纸条在蘑菇右脚边，带轻微上下浮动 + 呼吸红点
+// 放在场景卡内右上低处（mx+58, my+44），不挡今日一问入口（cardY+66, h=22）与来客 pill
+function drawHomeAwaitNote(t, mx, my, ms, cardY) {
+  if (!state.awaitNote || state.awaitNote.d !== todayKey() || state.awaitNote.read) return;
+  if (ui.lifted || ui.liftDrop) return;
+  var bob = Math.sin(t * 2.4) * 1.2;
+  var nx = mx + 58, ny = my + 44 + bob;
+  // 避开来客小菇位置（mx+92, my+16，半径 ~ ms*0.5*60）
+  if (guestCap() && nx < mx + 130 && ny < my + 50) {
+    nx = mx - 76; ny = my + 50 + bob;
+  }
+  // 米白小纸条 + 折角
+  ctx.save();
+  fillRR(nx, ny, 24, 14, 2, '#FBF4E8', '#D9C7AE', 1);
+  // 折角
+  ctx.beginPath(); ctx.moveTo(nx + 24, ny); ctx.lineTo(nx + 18, ny); ctx.lineTo(nx + 24, ny + 6); ctx.closePath();
+  ctx.fillStyle = '#E8D8BC'; ctx.fill();
+  // 红绳
+  ctx.fillStyle = '#E8837A';
+  ctx.fillRect(nx + 10, ny - 1, 4, 16);
+  // 呼吸红点（提示未读）
+  var rr = 3 + Math.sin(t * 4) * 1;
+  ctx.beginPath(); ctx.arc(nx + 20, ny + 4, Math.max(1.5, rr), 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  addHot(nx - 4, ny - 4, 32, 22, function () { openAwaitNotePanel(); });
 }
 
 // 首页伙伴小菇：当天确定性出场阵容（hashStr 选定），两侧错落待机；有串门好友时只出 1 只且挪位避让。
@@ -7676,6 +7785,52 @@ function drawMissedPanel(t) {
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
+// ---------- 离线时间胶囊面板（round 22）----------
+function openAwaitNotePanel() { closeOtherPanels(); ui.panel = 'awaitNote'; }
+function dismissAwaitNote() {
+  if (state.awaitNote) { state.awaitNote.read = true; save(); }
+  closeOtherPanels();
+}
+function drawAwaitNotePanel(t) {
+  var aw = state.awaitNote;
+  if (!aw || !aw.d || aw.d !== todayKey()) { closeOtherPanels(); return; }
+  var gap = aw.gap || 1;
+  var cardH = Math.min(420, Math.max(320, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('你不在的日子里', '离开 ' + gap + ' 天 · 门口等你回来的它', cardY + 28);
+  // 小菇插画
+  var cap = capById(state.active || (state.owned[0] && state.owned[0].cap) || 'blue');
+  var scY = cardY + 78;
+  ctx.save();
+  ctx.beginPath(); rr(44, scY, 287, 92, 14); ctx.clip();
+  drawScene(44, scY, 287, 92, 'morning', t);
+  ctx.restore();
+  rr(44, scY, 287, 92, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
+  drawMushroom(187, scY + 70, 0.5, cap, t, wearOpts({ mood: 'miss', prop: 'note' }));
+  // 主文案
+  var mini = aw.mini || waitLineFor(aw.from, aw.d) || '它一直一直都在等你回来';
+  text(fitText(mini, 286, 14), 187, scY + 116, 14, C.ink, 'center', 'bold');
+  // 小日记
+  var picks = aw.picks || [];
+  var ptop = scY + 134;
+  if (picks.length) {
+    fillRR(44, ptop, 287, Math.max(48, picks.length * 34 + 12), 12, '#FBF4E8', '#EFE3C6', 1);
+    text('它一个人慢慢过的：', 56, ptop + 16, 10.5, C.ink2, 'left');
+    for (var pi = 0; pi < picks.length; pi++) {
+      ctx.fillStyle = '#E8837A';
+      ctx.beginPath(); ctx.arc(58, ptop + 34 + pi * 24, 2, 0, Math.PI * 2); ctx.fill();
+      text(fitText(picks[pi], 256, 10), 66, ptop + 34 + pi * 24, 10, C.ink2, 'left');
+    }
+  }
+  // 落款
+  text('—— 门口等你回来的它', 187, cardY + cardH - 78, 10.5, '#B0A99A', 'center');
+  drawButton(44, cardY + cardH - 56, 138, 30, '✦ 晒给朋友', '#F8E9E1', '#B06D5F', 11, function () { doShare('await', { n: gap }); });
+  drawButton(194, cardY + cardH - 56, 137, 30, '知道啦', C.pink, '#FFFFFF', 11, function () { dismissAwaitNote(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
 function drawMilestonePanel(t) {
   if (!ui.milestone) { closeOtherPanels(); return; }
   var m = ui.milestone;
@@ -7685,16 +7840,17 @@ function drawMilestonePanel(t) {
   drawMushroom(187, 218, 0.62, cap, t, wearOpts({ mood: 'happy' }));
   text(m.title, 187, 276, 15, C.ink, 'center', 'bold');
   text(fitText(m.line, 270, 11), 187, 300, 11, C.ink2, 'center');
-  drawButton(50, 330, 130, 38, m.shareKind === 'missed' ? '✦ 你错过的事' : '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
+  drawButton(50, 330, 130, 38, (m.shareKind === 'missed' || m.shareKind === 'await') ? (m.shareKind === 'missed' ? '✦ 你错过的事' : '✦ 看小纸条') : '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
     var one = ui.milestone;
     closeOtherPanels();
     if (one) {
       if (one.shareKind === 'mates') openMatesPanel();
       else if (one.shareKind === 'missed') openMissedPanel();
+      else if (one.shareKind === 'await') openAwaitNotePanel();
       else doShare(one.shareKind, one.shareExtra);
     }
   });
-  drawButton(195, 330, 130, 38, m.shareKind === 'missed' ? '等会儿看' : '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  drawButton(195, 330, 130, 38, (m.shareKind === 'missed' || m.shareKind === 'await') ? '等会儿看' : '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
 }
 
 function drawCompatPanel(t) {
@@ -9579,6 +9735,7 @@ function drawPanels(t) {
   else if (ui.panel === 'settings') drawSettingsPanel(t);
   else if (ui.panel === 'wardrobe') drawWardrobePanel(t);
   else if (ui.panel === 'redeem') drawRedeemPanel(t);
+  else if (ui.panel === 'awaitNote') drawAwaitNotePanel(t);
   else closeOtherPanels();
 }
 
@@ -9852,6 +10009,9 @@ function friendSceneHint(scene, capId, q) {
   }
   if (scene === 'missed') {
     return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 在 TA 不在的 ' + (qVal(q, 'n') || '几') + ' 天里，也有好好过日子\n去首页陪陪你的小菇吧' };
+  }
+  if (scene === 'await') {
+    return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 在 TA 离开的 ' + (qVal(q, 'n') || '几') + ' 天里，一直在等 TA 回来\n回家看看你门口的小纸条吧' };
   }
   if (scene === 'daily') return { kind: 'note', cap: cap.id, title: '朋友的 ' + cap.name + ' 正在过慢日子\n来看看你的小菇吧' };
   return null;
