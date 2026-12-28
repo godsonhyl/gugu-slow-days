@@ -515,6 +515,19 @@ var ENERGY_BACK_LINES = [
 // 气泡节奏：约 22 秒一拍（同一天同时段同设备一拍内一致冒或不冒），生命 ≈4.5 秒
 var BUBBLE_INTERVAL = 22;
 var BUBBLE_LIFE = 4.5;
+// 夜梦泡（round 49）：夜时段 si>=6 主菇小睡时头顶偶尔飘一个「梦泡」。
+// 纯视觉无热点（睡着了叫不醒）、不进存档/todaySnapshot/分享卡；6.5 秒生命略长于情绪气泡。
+var DREAM_BUBBLE_LINES = [
+  '梦到一片黄油饼干云',
+  '梦里下了场小蘑菇雨',
+  '梦里和它比赛打呵欠',
+  '梦到帽子里长出小花',
+  '梦里谁在轻轻唱歌',
+  '梦见去年冬天的第一场雪',
+  '梦到一颗慢吞吞的星星'
+];
+var DREAM_BUBBLE_INTERVAL = 40; // 40 秒一拍，1/3 概率，同拍一致
+var DREAM_BUBBLE_LIFE = 6.5;
 
 var LIFE_EVENTS = [
   { title: '捡到一片银杏叶', line: '夹进便签本里，颜色像一小块太阳' },
@@ -2097,6 +2110,15 @@ function moodBubbleLine(si, key) {
   var beat = Math.floor(anim.t / BUBBLE_INTERVAL);
   return pool[hashStr(todayKey() + '|bubbleline|' + si + '|' + key + '|' + beat) % pool.length];
 }
+// 夜梦泡（round 49）：夜时段 si>=6 才冒；40 秒一拍、拍内 1/3 概率，同拍一致（纯派生不进存档）。
+function dreamBubbleDue(td, si, t) {
+  if (si < 6) return false;
+  return hashStr('dream|' + td + '|' + si + '|' + Math.floor(t / DREAM_BUBBLE_INTERVAL)) % 3 === 0;
+}
+// 梦泡选句：同拍确定性（与 dreamBubbleDue 同一拍窗），永远落在 DREAM_BUBBLE_LINES 池内
+function dreamBubbleLine(td, t) {
+  return DREAM_BUBBLE_LINES[hashStr('dreamline|' + td + '|' + Math.floor(t / DREAM_BUBBLE_INTERVAL)) % DREAM_BUBBLE_LINES.length];
+}
 // 点气泡接话：按 mood key 从 MOOD_BUBBLE_RESPOND 确定性挑一句 toast，轻摸反馈 + 清气泡
 function respondBubble() {
   var b = ui.moodBubble;
@@ -2447,7 +2469,18 @@ function receiveVisit(q) {
   var prev = state.guest;
   var keepActs = prev && prev.d === day && prev.cap === cap.id && prev.acts ? prev.acts : { feed: false, pat: false, photo: false };
   var keepReturned = prev && prev.d === day && prev.cap === cap.id && prev.returned ? true : false;
-  state.guest = { cap: cap.id, d: day, msg: cleanText(msg, 40), prop: prop, newProp: newProp, acts: keepActs, returned: keepReturned };
+  // 串门叼小礼（round 49）：当天同款确定性 1/3 概率，且只有「新的一天的第一次串门卡」才结算，
+  // 同日重开同一张卡（下面守门复制 prevGift）不重复发放；收益与 doGuestAct 对齐（+2 币 +1 visits），
+  // 不叠好运不打折。小礼是本机收益，不进分享卡 query（发卡方无需知道）。
+  var _vgiftHit = hashStr('vgift|' + day + '|' + cap.id) % 3 === 0;
+  var _vgiftNewCard = !prev || prev.d !== day || prev.cap !== cap.id;
+  var grantGift = _vgiftHit && _vgiftNewCard;
+  var keepGift = prev && prev.d === day && prev.cap === cap.id && prev.gift ? true : false;
+  state.guest = { cap: cap.id, d: day, msg: cleanText(msg, 40), prop: prop, newProp: newProp, acts: keepActs, returned: keepReturned, gift: grantGift || keepGift };
+  if (grantGift) {
+    state.coins += 2;
+    bumpStat('visits');
+  }
   if (state.visits.length > 20) state.visits = state.visits.slice(-20);
   state.visits.push({ cap: cap.id, d: day });
   save();
@@ -4518,6 +4551,64 @@ function drawHomeMoodBubble(t, si, mx, my, ms, cardY) {
   addHot(bxx - 4, byy - 4, bw + 8, 22 + 8 + 5, function () { respondBubble(); });
   // 标记气泡热点：让测试与未来路由能识别它（非 isPet、非全屏），与 petHot 区分
   hotspots[hotspots.length - 1].isBubble = true;
+}
+// 夜梦泡（round 49）：夜时段 si>=6 主菇小睡时头顶偶尔飘一个「云朵形」梦泡。
+// 与情绪气泡同位置但形状区分（云朵轮廓 + 小 Z z），睡着专用语义：
+//   - 不复用 ui.moodBubble 通道（moodBubbleDue 的 ev 让位逻辑属于情绪气泡，互不干扰）
+//   - 无热点（睡着了叫不醒，纯观赏）；情绪气泡活着的那拍不 spawn
+//   - t 由 frame() 独立衰减块独占管理，这里只更新 x/y 跟随走位，不重置 t
+// 零每帧分配：复用 ui.dreamBubble 单对象，spawn 时一次赋值。
+function drawHomeDreamBubble(t, si, mx, my, ms) {
+  if (ui.lifted || ui.liftDrop || ui.holding || (ui.hugGlow > 0)) { return; }
+  var td = todayKey();
+  var b = ui.dreamBubble;
+  if (!b && si >= 6 && !ui.moodBubble && dreamBubbleDue(td, si, t)) {
+    ui.dreamBubble = b = { line: dreamBubbleLine(td, t), t: DREAM_BUBBLE_LIFE, w: 0, x: mx, y: my - 78 * ms };
+    ctx.font = 'normal 9px ' + FONT;
+    b.w = clamp(ctx.measureText(b.line).width + 26, 52, 178);
+  }
+  if (!b) return;
+  // 只更新位置坐标，不要重置 b.t（t 由 frame() 衰减块独占管理，否则会永不清空）
+  var bx = mx, by = my - 78 * ms;
+  var bw = b.w || 88;
+  b.x = bx; b.y = by;
+  // 淡入淡出：前 0.5s 淡入、末 0.8s 淡出、中间满
+  var age = DREAM_BUBBLE_LIFE - b.t;
+  var fade = 1;
+  if (age < 0.5) fade = age / 0.5;
+  else if (b.t < 0.8) fade = b.t / 0.8;
+  ctx.save();
+  ctx.globalAlpha = clamp(fade, 0, 1) * 0.92;
+  var bxx = bx - bw / 2;
+  var byy = by - 24;
+  // 云朵形小泡：3 个重叠圆弧组成云形轮廓（浅紫描边 + 近白底）
+  ctx.beginPath();
+  ctx.arc(bxx + bw * 0.26, byy + 14, 11, 0, Math.PI * 2);
+  ctx.arc(bxx + bw * 0.5, byy + 8, 15, 0, Math.PI * 2);
+  ctx.arc(bxx + bw * 0.74, byy + 14, 11, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(250,249,255,0.94)';
+  ctx.fill();
+  ctx.strokeStyle = '#C9BFE8';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // 底边封口（三弧之间的两个小缺口用小矩形补平）
+  ctx.beginPath();
+  ctx.moveTo(bxx + bw * 0.2, byy + 20);
+  ctx.lineTo(bxx + bw * 0.8, byy + 20);
+  ctx.lineTo(bxx + bw * 0.8, byy + 24);
+  ctx.lineTo(bxx + bw * 0.2, byy + 24);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(250,249,255,0.94)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(bxx + bw * 0.2, byy + 20);
+  ctx.lineTo(bxx + bw * 0.8, byy + 20);
+  ctx.stroke();
+  text(b.line, bx, byy + 15, 9, C.ink, 'center');
+  // 右下角小 Z z 装饰（睡着专用语义）
+  text('Z z', bxx + bw + 4, byy + 20, 7, '#B9AEE0', 'left');
+  ctx.restore();
+  // 无热点：睡着了叫不醒——纯观赏彩蛋，不注册 addHot、不与 petHot 抢命中
 }
 function newId(prefix) {
   return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
@@ -6978,7 +7069,9 @@ var ui = {
   gardenWatered: 0,
   // 纯派生羁绊组（round 47）：关系时间线滚动 + 成长对比照视图开关，均为运行态不进存档。
   timelineScroll: 0,
-  timelineCompare: false
+  timelineCompare: false,
+  // 夜梦泡（round 49）：夜时段主菇小睡时头顶的云朵形梦泡，纯运行态不进存档；6.5 秒生命。
+  dreamBubble: null
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -8511,6 +8604,9 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   // 当下情绪气泡（round 24）：安静时蘑菇头顶冒一句碎碎念，轻气泡，点它才接话。
   // 画在 drawHomeBuddies 之后、drawHomeAwaitNote 之前；气泡热点在 petHot 之后注册（逆序命优先）。
   drawHomeMoodBubble(t, si, mx, my, ms, cardY);
+  // 夜梦泡（round 49）：夜时段主菇小睡时头顶偶尔飘一个云朵形梦泡，无热点纯观赏；
+  // 画在情绪气泡之后（那拍 moodBubble 活着则不 spawn），位置语义同头顶。
+  drawHomeDreamBubble(t, si, mx, my, ms);
   // 离线时间胶囊（round 22）：未读时蘑菇脚边画一张小纸条 + 呼吸红点；读过后收进面板不再悬浮
   drawHomeAwaitNote(t, mx, my, ms, cardY);
   // 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉不互动，仅首页且无面板时。
@@ -10797,6 +10893,29 @@ function drawVisitPanel(t) {
   fillRR(50, 318, 275, 38, 14, '#FBF4E8', '#EADCC8', 1);
   drawTextLines(g.msg || '今天也要慢慢来呀', 62, 334, 252, 10.5, C.ink, 13, 'center');
   if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 372, 9.5, '#9A7A5C', 'center');
+  // 串门叼小礼（round 49）：收到小叶子礼物的串门卡在留言框下、按钮区上补一行小字 + 小叶子图形；
+  // 不改按钮布局（三按钮 y=390、两按钮 y=432、close 474 全保持）。
+  if (g.gift) {
+    text('叼来了一片小叶子送你 · +2 菇币', 187, 376, 9.5, '#9A7A5C', 'center');
+    // 小手绘叶子：两瓣 arc 合成叶形 + 一条中脉线（12px 大小，绿色，贴在小字右侧）
+    var _lfX = 187 + (ctx.measureText('叼来了一片小叶子送你 · +2 菇币').width / 2) + 18;
+    var _lfY = 376 - 3;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(_lfX - 5, _lfY + 4);
+    ctx.quadraticCurveTo(_lfX - 6, _lfY - 6, _lfX + 3, _lfY - 7);
+    ctx.quadraticCurveTo(_lfX + 6, _lfY + 2, _lfX - 5, _lfY + 4);
+    ctx.closePath();
+    ctx.fillStyle = '#9DC99B';
+    ctx.fill();
+    ctx.strokeStyle = '#7FB57D';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(_lfX - 4, _lfY + 3);
+    ctx.quadraticCurveTo(_lfX + 1, _lfY - 2, _lfX + 3, _lfY - 6);
+    ctx.stroke();
+    ctx.restore();
+  }
   for (var i = 0; i < GUEST_ACTS.length; i++) {
     var a = GUEST_ACTS[i];
     var ax = 44 + i * 98;
@@ -12714,6 +12833,11 @@ function frame() {
   if (ui.moodBubble) {
     ui.moodBubble.t -= dt;
     if (ui.moodBubble.t <= 0) ui.moodBubble = null;
+  }
+  // 夜梦泡生命衰减（round 49）：独立衰减块，不并进 moodBubble/easterFx/touchFx；到 0 清空。
+  if (ui.dreamBubble) {
+    ui.dreamBubble.t -= dt;
+    if (ui.dreamBubble.t <= 0) ui.dreamBubble = null;
   }
   // 主动凑近余韵（round 44）：独立衰减块，不并进 touchFx/easterFx 既有块；到 0 清空。
   if (ui.comingOver) {
