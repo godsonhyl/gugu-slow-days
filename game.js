@@ -700,8 +700,8 @@ var HOLIDAY_DECOR = {
       ctx.beginPath(); ctx.moveTo(fx, fy - 6); ctx.lineTo(fx, fy + 22); ctx.stroke();
       ctx.fillStyle = '#F8E9E1';
       ctx.beginPath(); ctx.moveTo(fx, fy - 6); ctx.lineTo(fx + 34, fy - 2); ctx.lineTo(fx, fy + 2); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#B06D5F'; ctx.font = 'bold 7px ' + FONT;
-      ctx.fillText('新年快乐', fx + 3, fy, 34);
+      ctx.fillStyle = '#B06D5F';
+      text('新年快乐', fx + 3, fy, 7, '#B06D5F', 'left', 'bold');
     }
   },
   '12-25': {
@@ -7799,7 +7799,8 @@ function drawScene(x, y, w, h, scene, t) {
   // 节日加深（round 51）：节日大场面装饰画在 clip 内（deco/天气/ambient 之上、粒子层之下），
   // 只大场景画（w>=200，与 fx 粒子层同门）；非节日/无装饰 md 走 null 不画。
   if (w >= 200) {
-    var _hd = isHoliday(termFor()) ? holidayDecorFor(termFor().md) : null;
+    var _tm51 = termFor();
+    var _hd = isHoliday(_tm51) ? holidayDecorFor(_tm51.md) : null;
     if (_hd) { try { _hd.draw(x, y, w, h, t); } catch (e) {} }
   }
   ctx.restore();
