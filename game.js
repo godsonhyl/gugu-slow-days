@@ -1863,6 +1863,145 @@ function lifeBookRows() {
   return rows;
 }
 function openLifeBookPanel() { closeOtherPanels(); ui.lifeBookScroll = 0; ui.panel = 'lifeBook'; }
+// 心情曲线（round 47）：12 天活跃度派生，供 drawLifeBookPanel 顶部曲线绘制 + 测试用。零新存档。
+// activityOf = pets+notes+photos+draws（与 lifeBookRows 行数据同口径），state 直接复用行标记。
+function lifeBookActivity() {
+  var rows = lifeBookRows();
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    out.push({ day: r.day, total: (r.pets || 0) + (r.notes || 0) + (r.photos || 0) + (r.draws || 0), state: r.state });
+  }
+  return out;
+}
+// 关系时间线（round 47）：纯派生「第一次/里程碑」列表，从现有 state 读取，零新存档。
+// 每项 {date, title, line, kind, cap}，按 date 升序，同日按下面插入顺序稳定排，上限 60 丢最旧。
+function timelineEntries() {
+  var td = todayKey();
+  var activeCap = state.active || (state.owned[0] && state.owned[0].cap) || 'blue';
+  var list = [];
+  function add(date, title, line, kind, cap) {
+    if (!date) return;
+    list.push({ date: date, title: title || '', line: line || '', kind: kind || '', cap: cap || activeCap, _seq: list.length });
+  }
+  // 1. 相遇第一天
+  var firstDay = state.firstDay || (state.owned[0] && state.owned[0].day) || td;
+  add(firstDay, '相遇的第一天', '小菇来到了你的身边', 'meet', (state.owned[0] && state.owned[0].cap) || activeCap);
+  // 2. 每一只相遇日（同日去重：同 date+title 只留一条）
+  if (Array.isArray(state.owned)) {
+    var seenOwn = {};
+    for (var i = 0; i < state.owned.length; i++) {
+      var o = state.owned[i];
+      if (!o || !o.day || !o.cap) continue;
+      var c = capById(o.cap);
+      var t = (c && c.name ? c.name : o.cap) + ' 来了';
+      var key = o.day + '|' + t;
+      if (seenOwn[key]) continue;
+      seenOwn[key] = 1;
+      add(o.day, t, (c && c.trait ? c.trait : '') + ' 的小菇', 'meet', o.cap);
+    }
+  }
+  // 3. 第一次淋雨/起雾/多云/晴（weatherSeen 的 d 就是首次日期）
+  if (state.weatherSeen && typeof state.weatherSeen === 'object') {
+    for (var wk in state.weatherSeen) {
+      if (!state.weatherSeen.hasOwnProperty(wk)) continue;
+      var w = state.weatherSeen[wk];
+      if (!w || typeof w.d !== 'string' || !w.d) continue;
+      var wm = weatherById(wk);
+      add(w.d, '第一次' + (wm ? wm.name : wk), wm ? wm.line : '', 'weather', activeCap);
+    }
+  }
+  // 4. 点亮过的节气（termStamps 的 md）
+  if (Array.isArray(state.termStamps)) {
+    var seenTerm = {};
+    for (var ti = 0; ti < state.termStamps.length; ti++) {
+      var md = state.termStamps[ti];
+      if (!md || seenTerm[md]) continue;
+      seenTerm[md] = 1;
+      var tm = termByMd(md);
+      if (!tm) continue;
+      add(todayKey().slice(0, 5) + md, tm.name, tm.line, 'term', activeCap);
+    }
+  }
+  // 5. 挑战打卡里程碑（challengeDays 长度达 3/7/30 天档，加那一档一条；用 challengeDays 里第 N-1 个的日期）
+  if (Array.isArray(state.challengeDays)) {
+    var cl = state.challengeDays.length;
+    var tiers = [3, 7, 30];
+    for (var ci = 0; ci < tiers.length; ci++) {
+      if (cl >= tiers[ci]) {
+        var idx = tiers[ci] - 1;
+        var d = state.challengeDays[idx];
+        if (d) add(d, '连续挑战 ' + tiers[ci] + ' 天', '每天一件小事', 'challenge', activeCap);
+      }
+    }
+  }
+  // 6. 相伴满 7/30/100/365 天（达到档位的加一条，date = firstDay + N - 1）
+  var days = daysTogether();
+  var bondTiers = [7, 30, 100, 365];
+  for (var bi = 0; bi < bondTiers.length; bi++) {
+    if (days >= bondTiers[bi]) add(addDays(firstDay, bondTiers[bi] - 1), '相伴 ' + bondTiers[bi] + ' 天', '慢慢走了这么远', 'bond', activeCap);
+  }
+  // 升序排序；同 date 按 _seq 稳定排（保留上面插入顺序）
+  list.sort(function (a, b) {
+    if (a.date < b.date) return -1;
+    if (a.date > b.date) return 1;
+    return a._seq - b._seq;
+  });
+  // 同 date+title 再去重一次（防御）
+  var dedup = [];
+  var dk = {};
+  for (var di = 0; di < list.length; di++) {
+    var it = list[di];
+    var k = it.date + '|' + it.title;
+    if (dk[k]) continue;
+    dk[k] = 1;
+    dedup.push(it);
+  }
+  if (dedup.length > 60) dedup = dedup.slice(-60);
+  return dedup;
+}
+function openTimelinePanel() { closeOtherPanels(); ui.timelineScroll = 0; ui.panel = 'timeline'; playSfx('tap'); buzz('light'); }
+// 成长对比照（round 47）：扫 daySnaps 按 cap 分组，每组找相差 ≥30 天跨度最大的一对，最多 3 对按 gap 降序。零新存档。
+function growthComparePairs(td) {
+  var snaps = state.daySnaps;
+  if (!Array.isArray(snaps) || snaps.length < 2) return [];
+  var groups = {};
+  for (var i = 0; i < snaps.length; i++) {
+    var s = snaps[i];
+    if (!s || typeof s.d !== 'string' || !s.d || typeof s.c !== 'string' || !s.c) continue;
+    if (!groups[s.c]) groups[s.c] = [];
+    groups[s.c].push(s);
+  }
+  var pairs = [];
+  for (var cap in groups) {
+    if (!groups.hasOwnProperty(cap)) continue;
+    var arr = groups[cap];
+    if (arr.length < 2) continue;
+    // 取跨度最大的一对（最早 vs 最晚）
+    var a = arr[0], b = arr[0];
+    for (var x = 0; x < arr.length; x++) {
+      for (var y = x + 1; y < arr.length; y++) {
+        var g = dayDiff(arr[x].d, arr[y].d);
+        if (g < 0) g = -g;
+        if (g >= 30) {
+          var gb = dayDiff(a.d, b.d);
+          if (gb < 0) gb = -gb;
+          if (g > gb) { a = arr[x]; b = arr[y]; }
+        }
+      }
+    }
+    var gap = dayDiff(a.d, b.d);
+    if (gap < 0) gap = -gap;
+    if (gap >= 30) {
+      // from = 早的, to = 晚的
+      var fromS = a, toS = b;
+      if (a.d > b.d) { fromS = b; toS = a; }
+      pairs.push({ cap: cap, from: fromS, to: toS, gap: gap });
+    }
+  }
+  pairs.sort(function (p, q) { return q.gap - p.gap; });
+  return pairs.slice(0, 3);
+}
 // 日期标签：12月24日 · 周四
 function dayLabel(dayKey) {
   var p = String(dayKey || todayKey()).split('-');
@@ -6836,7 +6975,10 @@ var ui = {
   // 窗台小花园（round 45）：当日 tap 结算的运行态缓存（防同帧重复结算），不进存档。
   gardenTapDay: '',
   gardenPotted: 0,
-  gardenWatered: 0
+  gardenWatered: 0,
+  // 纯派生羁绊组（round 47）：关系时间线滚动 + 成长对比照视图开关，均为运行态不进存档。
+  timelineScroll: 0,
+  timelineCompare: false
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -10082,8 +10224,24 @@ function drawLifeBookPanel(t) {
   drawDim(0.36);
   drawCardBox(24, cardY, 327, cardH);
   drawOverlayTitle('我们的日子 · 流水册', '把一起做过的小事，按天收起来', cardY + 28);
-  var top = cardY + 64;
-  var viewH = cardH - 64 - 100;
+  // 心情曲线（round 47）：顶部 12 天活跃度小图，纯派生零新字段。12 根细竖条 + 一行灰字。
+  var act = lifeBookActivity();
+  var actMax = 0;
+  for (var ai = 0; ai < act.length; ai++) if (act[ai].total > actMax) actMax = act[ai].total;
+  var actX = 40, actY = cardY + 50, actW = 287, actBars = 12;
+  var barW = 18, barGap = 5;
+  var barTotalW = actBars * barW + (actBars - 1) * barGap; // 18*12+5*11 = 271 <= 287 ✓
+  var actStartX = actX + (actW - barTotalW) / 2;
+  text('这 12 天的轻重', actX, actY - 4, 9, C.ink2, 'left');
+  for (var bi2 = 0; bi2 < act.length; bi2++) {
+    var bh = actMax > 0 ? Math.round((act[bi2].total / actMax) * 18) : 2;
+    if (act[bi2].total === 0) bh = 2;
+    var bx = actStartX + bi2 * (barW + barGap);
+    var by = actY + 20 - bh;
+    fillRR(bx, by, barW, Math.max(2, bh), 3, act[bi2].state === 'today' ? C.pink : (act[bi2].state === 'active' ? '#E8C6B7' : '#E4D9CC'));
+  }
+  var top = cardY + 64 + 30;
+  var viewH = cardH - 64 - 100 - 30;
   var rowH = 74, quietH = 30;
   var contentH = 0;
   for (var ri = 0; ri < rows.length; ri++) contentH += rows[ri].state === 'quiet' ? quietH : rowH;
@@ -10150,6 +10308,52 @@ function drawLifeBookPanel(t) {
     if (rows[si].state !== 'quiet') { shareDay = rows[si].day; break; }
   }
   drawButton(44, cardY + cardH - 54, 138, 30, '✦ 晒我们的日子', '#F4F8EC', '#597A5C', 11, function () { doShare('life', { d: shareDay }); });
+  // 关系时间线（round 47）：footer 右侧入口，打开纯派生「我们的故事」面板（无分享按钮）
+  drawButton(190, cardY + cardH - 54, 96, 30, '✦ 我们的故事', '#F8E9E1', '#B06D5F', 10.5, function () { openTimelinePanel(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+// 关系时间线面板（round 47）：纯查看，timelineEntries 卡片列表 + 五参 drag 滚动，无分享按钮（零新分享 kind）。
+function drawTimelinePanel(t) {
+  var entries = timelineEntries();
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('我们的故事', '一起走过的那些第一次', cardY + 28);
+  var top = cardY + 64;
+  var viewH = cardH - 64 - 100;
+  var rowH2 = 56;
+  var contentH = entries.length * rowH2;
+  ui.timelineScroll = clamp(ui.timelineScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  var ry2 = top - ui.timelineScroll;
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    if (ry2 + rowH2 >= top - 2 && ry2 <= top + viewH + 2) {
+      fillRR(40, ry2, 287, rowH2 - 6, 12, e.kind === 'term' ? '#FFF9E7' : '#FBF4E8', '#EFE3C6', 1);
+      // 左侧小菇（按条目 cap，未知兜底当前帽）
+      var c = capById(e.cap || state.active || 'blue');
+      if (!c || !c.id) c = capById('blue');
+      drawMushroom(64, ry2 + 28, 0.34, c, t, wearOpts({ mood: 'happy' }));
+      // 右侧：标题 + 行 + 日期短标签
+      text(fitText(e.title, 196, 11), 100, ry2 + 18, 11, C.ink, 'left', 'bold');
+      text(fitText(e.line, 196, 9), 100, ry2 + 34, 9, C.ink2, 'left');
+      text(fitText(String(e.date).slice(5).replace('-', '/'), 44, 8.5), 326, ry2 + 18, 8.5, '#B9AC9E', 'right');
+      // 节气条目加一枚小胶囊色点（纯视觉）
+      if (e.kind === 'term') {
+        ctx.fillStyle = '#F0DFC0';
+        ctx.beginPath(); ctx.arc(326, ry2 + 36, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ry2 += rowH2;
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.timelineScroll = clamp(ui.timelineScroll - moveY, 0, contentH - viewH);
+    });
+  }
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
@@ -10312,8 +10516,43 @@ function drawLastYearPanel(t) {
     fillRR(104, cardY + cardH - 96, 166, 22, 11, 'rgba(255,253,249,0.92)');
     text(fitText('❋ ' + tm.name + ' · ' + tm.line, 150, 9.5), 187, cardY + cardH - 80, 9.5, '#7A6353', 'center');
   }
+  // 成长对比照（round 47）：有快照且 daySnaps 存在同 cap 跨 ≥30 天的两条时，加一枚「看看它长开了」按钮。
+  var pairs = growthComparePairs(todayKey());
+  if (pairs.length && snap && snap.row) {
+    drawButton(44, cardY + cardH - 88, 138, 26, ui.timelineCompare ? '✦ 回到那天' : '✦ 看看它长开了', '#F8E9E1', '#B06D5F', 10, function () { ui.timelineCompare = !ui.timelineCompare; });
+  }
+  if (ui.timelineCompare && pairs.length) {
+    // 对比照视图：覆盖原内容区，并排画同 cap 旧/新两只小菇（R39 帽痕档位体现差异）
+    var pTop = cardY + 64;
+    var pH = cardH - 64 - 100;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(24, pTop, 327, pH); ctx.clip();
+    for (var pi = 0; pi < pairs.length; pi++) {
+      var p = pairs[pi];
+      var py3 = pTop + 8 + pi * 96;
+      if (py3 + 88 > pTop + pH) break;
+      // 同一只小菇：左旧右新，用 wearOpts({growth}) 让帽痕档位体现
+      var pc = capById(p.cap || 'blue');
+      var grFrom = capGrowthTier(dayDiff(state.firstDay || p.from.d, p.from.d));
+      var grTo = capGrowthTier(dayDiff(state.firstDay || p.to.d, p.to.d));
+      fillRR(40, py3, 287, 88, 12, '#FBF4E8', '#EFE3C6', 1);
+      drawMushroom(96, py3 + 56, 0.4, pc, t, wearOpts({ mood: 'happy', growth: grFrom }));
+      drawMushroom(232, py3 + 56, 0.4, pc, t, wearOpts({ mood: 'happy', growth: grTo }));
+      // 中间：N 天 · 同一只 + 两端日期
+      text(fitText(p.gap + ' 天 · 同一只', 120, 10), 187, py3 + 22, 10, '#B06D5F', 'center', 'bold');
+      text(fitText(String(p.from.d).slice(5).replace('-', '/'), 60, 8.5), 96, py3 + 76, 8.5, '#B9AC9E', 'center');
+      text(fitText(String(p.to.d).slice(5).replace('-', '/'), 60, 8.5), 232, py3 + 76, 8.5, '#B9AC9E', 'center');
+      if (grFrom !== grTo) {
+        text('帽尖悄悄长开了', 187, py3 + 40, 9, C.ink2, 'center');
+      } else {
+        text('还是老样子，慢慢长', 187, py3 + 40, 9, C.ink2, 'center');
+      }
+    }
+    ctx.restore();
+  } else {
   drawButton(44, cardY + cardH - 56, 138, 30, '✦ 晒这一天', '#F8E9E1', '#B06D5F', 11, function () { doShare('milestone', { n: gap, ly: 1 }); });
   drawButton(194, cardY + cardH - 56, 137, 30, '知道啦', C.pink, '#FFFFFF', 11, function () { closeOtherPanels(); });
+  }
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 function drawAwaitNotePanel(t) {
@@ -12399,6 +12638,7 @@ function drawPanels(t) {
   else if (ui.panel === 'weatherBook') drawWeatherBookPanel(t);
   else if (ui.panel === 'lastYear') drawLastYearPanel(t);
   else if (ui.panel === 'lifeBook') drawLifeBookPanel(t);
+  else if (ui.panel === 'timeline') drawTimelinePanel(t);
   else if (ui.panel === 'energy') drawEnergyPanel(t);
   else if (ui.panel === 'zen') drawZenPanel(t);
   else closeOtherPanels();
