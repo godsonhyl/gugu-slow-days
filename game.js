@@ -112,6 +112,29 @@ var WEATHER = [
   { k: 'fog',   g: '≋', name: '雾',   line: '雾蒙蒙的，慢一点' }
 ];
 
+// ---------- 自主走位（round 21） ----------
+// 落脚点表：每点用相对场景卡的比例坐标（0~1）存，到绘制时换算成逻辑坐标
+//   sx = 16 + x*343, sy = cardY + 30 + y*(cardH-60)
+// 意象贴合场景：门口 / 草垛边 / 灯下 / 垫子上 / 窗边。line 是到位后的碎碎念（≤14 字）。
+var WALK_SPOTS = [
+  { k: 'door',    x: 0.30, y: 0.62, line: '门口风轻轻的，等一等' },
+  { k: 'lamp',    x: 0.74, y: 0.50, line: '灯下暖烘烘的，靠一会儿' },
+  { k: 'mat',     x: 0.50, y: 0.74, line: '垫子上软软的，坐下啦' },
+  { k: 'window',  x: 0.82, y: 0.66, line: '窗边看了一会儿云' },
+  { k: 'grass',   x: 0.18, y: 0.78, line: '草垛边有颗小石子' }
+];
+// 走位节奏：停留时长（秒）与走动时长（秒）。夜时段停留 ×1.6（懒洋洋）。
+var WALK_HOLD = 7.5;
+var WALK_DUR = 4.0;
+var WALK_HOLD_NIGHT_MULT = 1.6;
+// 雨天无檐下点时用的兜底碎碎念（≤16 字），到位后偶数拍显示
+var WALK_WEATHER_LINES = {
+  sunny: ['追着光搬家，暖烘烘的', '帽尖晒成一小团太阳'],
+  cloud: ['云飘过去，它也挪一挪', '看着云发了一会儿呆'],
+  rain:  ['它把小伞收了收，靠着屋檐打盹', '雨声里慢慢挪到干一点的地方'],
+  fog:   ['雾蒙蒙的，挪到近处才看清', '它贴着熟悉的东西慢慢走']
+};
+
 var QUICK_NOTES = [
   '今天也要慢慢来呀',
   '午饭吃了什么？',
@@ -3205,6 +3228,163 @@ function weatherOf(day) {
   return WEATHER[0];
 }
 function todayWeather() { return weatherOf(todayKey()); }
+// 走位天气偏置：按当天天气给 WALK_SPOTS 加偏好。返回一个数组（偏好点列表，可空）。
+// rain：偏向檐下/灯下类点（k==='lamp'）；无檐下点时退化为偏小 y（靠上、近屋檐）。
+// sunny：偏向光斑点（大 y、开阔位置，即 y >= 0.7 的点）。
+// fog：偏向近景点（x 靠中，|x-0.5|<0.2）。
+// cloud：无偏好（返回 null，走位用纯 hash 选点）。
+function walkBiasFor(si, weatherKey) {
+  if (weatherKey === 'rain') {
+    var lit = [];
+    for (var i = 0; i < WALK_SPOTS.length; i++) if (WALK_SPOTS[i].k === 'lamp') lit.push(WALK_SPOTS[i]);
+    if (lit.length) return lit;
+    // 无檐下点 → 退化为偏小 y（靠上）
+    var top = [];
+    for (var j = 0; j < WALK_SPOTS.length; j++) if (WALK_SPOTS[j].y < 0.6) top.push(WALK_SPOTS[j]);
+    return top.length ? top : null;
+  }
+  if (weatherKey === 'sunny') {
+    var open = [];
+    for (var s = 0; s < WALK_SPOTS.length; s++) if (WALK_SPOTS[s].y >= 0.7) open.push(WALK_SPOTS[s]);
+    return open.length ? open : null;
+  }
+  if (weatherKey === 'fog') {
+    var mid = [];
+    for (var f = 0; f < WALK_SPOTS.length; f++) if (Math.abs(WALK_SPOTS[f].x - 0.5) < 0.2) mid.push(WALK_SPOTS[f]);
+    return mid.length ? mid : null;
+  }
+  return null; // cloud / 未知 → 无偏好
+}
+// 按当天种子 + 时段 + 心情 + 天气偏置 从 WALK_SPOTS 里确定性选目的地。
+// 同一天同一时段同一台设备观感一致（用户红线：走位用受控确定随机）。
+function walkTarget(si, moodKey, weatherKey) {
+  var pool = WALK_SPOTS;
+  var bias = walkBiasFor(si, weatherKey);
+  var useBias = bias && bias.length > 0;
+  if (useBias) pool = bias;
+  var base = hashStr(todayKey() + '|walk|' + si + '|' + (moodKey || 'calm'));
+  return pool[base % pool.length];
+}
+// 走位位置换算：WALK_SPOTS 比例点 → 场景卡逻辑坐标。
+//   sx = 16 + x*343,  sy = cardY + 30 + y*(cardH-60)
+// 与 drawHome 的场景卡 drawScene(16, cardY, 343, cardH, ...) 对齐，留 30px 顶/底边距避开状态胶囊与底部互动栏。
+// 零分配：两个调用者（walkPos 内部）共用 _walkFrom/_walkTo 缓存对象，本函数只写字段。
+var _walkFrom = { x: 187, y: 0 };
+var _walkTo = { x: 187, y: 0 };
+function walkSpotPos(spot, cardY, cardH, out) {
+  var o = out || _walkFrom;
+  if (!spot) { o.x = 187; o.y = cardY + cardH * 0.56; return o; }
+  o.x = 16 + spot.x * 343;
+  o.y = cardY + 30 + spot.y * (cardH - 60);
+  return o;
+}
+// easeInOut（三次方）：t<0.5 → 4t^3，否则 1 - pow(-2t+2,3)/2。纯函数，不分配。
+function easeInOut(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+// 推进走位状态机（每帧 drawHome 前调一次）。
+// 返回 { spot, progress, walking, toSpot } ——
+//   walking=false：停留在 spot（progress 为停留比例，可做呼吸用）；walking=true：从 fromSpot 走向 toSpot，progress 为插值进度。
+// 手势/抱抱/落地回弹期间冻结（不推进 t0，保持原状态）。
+// 零分配：复用 ui.walkState 单对象只改字段；返回值也复用 _walkStep 缓存对象。
+var _walkStep = { spot: null, progress: 0, walking: false, toSpot: null };
+function walkAdvance(t, si, moodKey, weatherKey) {
+  var ws = ui.walkState;
+  var wk = weatherKey || todayWeather().k;
+  var hold = (si >= 6 ? WALK_HOLD * WALK_HOLD_NIGHT_MULT : WALK_HOLD);
+  var st = _walkStep;
+  // 冷启动：第一次进 home 时初始化到第一个目标并开始停留
+  if (!ws.toSpot) {
+    var init = walkTarget(si, moodKey, wk);
+    ws.fromSpot = init;
+    ws.toSpot = init;
+    ws.t0 = t;
+    ws.phase = 'hold';
+    ws.progress = 0;
+    st.spot = init; st.progress = 0; st.walking = false; st.toSpot = init;
+    return st;
+  }
+  // 手势/抱抱/落地回弹期间冻结
+  if (ui.lifted || ui.liftDrop || ui.holding || ui.hugGlow > 0) {
+    st.spot = ws.toSpot; st.progress = 0; st.walking = false; st.toSpot = ws.toSpot;
+    return st;
+  }
+  var elapsed = t - ws.t0;
+  if (ws.phase === 'hold') {
+    if (elapsed >= hold) {
+      // 切换到走动相：fromSpot = 当前 toSpot，toSpot = 新确定性目标
+      var next = walkTarget(si, moodKey, wk);
+      // 避免原地不动（同点重选）：若新目标与当前相同，换另一个不同点
+      if (next.k === ws.toSpot.k && WALK_SPOTS.length > 1) {
+        var altBase = hashStr(todayKey() + '|walk|' + si + '|' + (moodKey || 'calm') + '|alt');
+        var idx = altBase % WALK_SPOTS.length;
+        if (WALK_SPOTS[idx].k === ws.toSpot.k) idx = (idx + 1) % WALK_SPOTS.length;
+        next = WALK_SPOTS[idx];
+      }
+      ws.fromSpot = ws.toSpot;
+      ws.toSpot = next;
+      ws.t0 = t;
+      ws.phase = 'walk';
+      ws.progress = 0;
+      elapsed = 0;
+    } else {
+      ws.progress = hold > 0 ? elapsed / hold : 0;
+      st.spot = ws.toSpot; st.progress = ws.progress; st.walking = false; st.toSpot = ws.toSpot;
+      return st;
+    }
+  }
+  if (ws.phase === 'walk') {
+    var p = clamp(elapsed / WALK_DUR, 0, 1);
+    ws.progress = p;
+    if (p >= 1) {
+      // 走完 → 切回停留相
+      ws.phase = 'hold';
+      ws.t0 = t;
+      ws.progress = 0;
+      st.spot = ws.toSpot; st.progress = 0; st.walking = false; st.toSpot = ws.toSpot;
+      return st;
+    }
+    st.spot = ws.fromSpot; st.progress = p; st.walking = true; st.toSpot = ws.toSpot;
+    return st;
+  }
+  st.spot = ws.toSpot; st.progress = 0; st.walking = false; st.toSpot = ws.toSpot;
+  return st;
+}
+// 当前走位插值像素位置（含 easeInOut）。每帧零分配：复用 walkPos 缓存对象。
+var _walkPosCache = { x: 187, y: 0 };
+function walkPos(t, si, moodKey, weatherKey, cardY, cardH) {
+  var st = walkAdvance(t, si, moodKey, weatherKey);
+  if (!st.walking) {
+    var p = walkSpotPos(st.spot, cardY, cardH, _walkPosCache);
+    return p;
+  }
+  var from = walkSpotPos(st.spot, cardY, cardH, _walkFrom);
+  var to = walkSpotPos(st.toSpot, cardY, cardH, _walkTo);
+  var e = easeInOut(st.progress);
+  _walkPosCache.x = from.x + (to.x - from.x) * e;
+  _walkPosCache.y = from.y + (to.y - from.y) * e;
+  return _walkPosCache;
+}
+// 走位台词条：走动期优先显示走位台词，到位停留期偶数拍显示天气池子的碎碎念。
+//   walking=true  → 「正慢慢踱到 door 去」格式
+//   walking=false & 偶数拍 & 有天气池 → WALK_WEATHER_LINES[wt][hash % len]
+// 返回 null 表示没有走位台词，交给原有逻辑。
+function walkLine(t, si, moodKey, weatherKey) {
+  var ws = ui.walkState;
+  if (!ws.toSpot) return null;
+  var wk = weatherKey || todayWeather().k;
+  var st = walkAdvance(t, si, moodKey, wk);
+  if (st.walking) {
+    var to = ws.toSpot;
+    return '正慢慢踱到 ' + (to.k || '') + ' 去';
+  }
+  var beat = Math.floor(t / IDLE_PERIOD);
+  if (beat % 2 !== 0) return null;
+  var pool = WALK_WEATHER_LINES[wk];
+  if (!pool || !pool.length) return null;
+  var base = hashStr('walkline|' + todayKey() + '|' + si + '|' + wk);
+  return pool[base % pool.length];
+}
 function newId(prefix) {
   return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
 }
@@ -5296,7 +5476,12 @@ var ui = {
   liftX: 0, liftY: 0, // 拎起时蘑菇中心（逻辑坐标）
   liftDrop: null,     // 落地回弹动画 { t, fromX, fromY }
   holding: false,     // 长按抱抱已触发（按压中）
-  hugGlow: 0          // 抱抱余韵（秒，按 dt 衰减）
+  hugGlow: 0,         // 抱抱余韵（秒，按 dt 衰减）
+  // 自主走位状态机（round 21）：不进存档，页面进 home 冷启动；零分配复用单对象。
+  // walkState = { fromSpot, toSpot, t0, phase, progress }
+  //   phase: 'hold' 停留在 toSpot | 'walk' 从 fromSpot 走向 toSpot
+  //   progress ∈ [0,1]：walk 相的插值进度；hold 相为停留比例
+  walkState: { fromSpot: null, toSpot: null, t0: 0, phase: 'hold', progress: 0 }
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -5737,10 +5922,18 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   if (idleK === 'nap') blink = true;
   if (idleK === 'blink' && idleP > 0.35 && idleP < 0.62) blink = true;
   if (opts.blink) blink = true;
+  // 走路视觉（round 21）：走动期轻微上下 bob + 小幅左右摇摆，落地即停。
+  // walkProg ∈ (0,1]，bob 用 sin(progress*π*3)*2 像素，sway 用 sin(progress*π*2) 弧度。
+  var walkProg = typeof opts.walk === 'number' ? clamp(opts.walk, 0, 1) : 0;
+  var walkBob = 0, walkSway = 0;
+  if (walkProg > 0 && !(opts.lifted || opts.liftDrop || opts.hug)) {
+    walkBob = Math.sin(walkProg * Math.PI * 3) * 2;
+    walkSway = Math.sin(walkProg * Math.PI * 2) * 0.04;
+  }
 
   ctx.save();
-  ctx.translate(cx, cy + floatY + idleHop);
-  if (idleTilt) ctx.rotate(idleTilt);
+  ctx.translate(cx, cy + floatY + idleHop + walkBob);
+  if (idleTilt || walkSway) ctx.rotate(idleTilt + walkSway);
   ctx.scale(s * breath, s * breath * idleStretch);
 
   // 影子
@@ -6220,12 +6413,16 @@ function drawHome(t) {
   fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
   var beat = Math.floor(t / IDLE_PERIOD);
   var line = slot.act;
-  // 拎起 / 落地 / 抱抱专属台词优先
+  // 拎起 / 落地 / 抱抱专属台词优先；其次走位台词（走动期 / 到位天气碎碎念）
   if (ui.lifted || ui.liftDrop) line = LIFT_LINES[hashStr('lift|' + todayKey() + '|' + beat) % LIFT_LINES.length];
   else if (ui.hugGlow > 0) line = HUG_LINES[hashStr('hug|' + todayKey() + '|' + beat) % HUG_LINES.length];
-  else if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
-  else if (beat % 2 === 1) line = idleAct.text;
-  else if (randBy(daySeed) > 0.6) line = cap.desc;
+  else {
+    var wl = walkLine(t, si, moodState.key, todayWeather().k);
+    if (wl) line = wl;
+    else if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
+    else if (beat % 2 === 1) line = idleAct.text;
+    else if (randBy(daySeed) > 0.6) line = cap.desc;
+  }
   drawTextLines(line, 42, barY + 22, 290, 12, C.ink, 17, 'left');
   drawHomeBarExtras(barY);
   // 时光轴
@@ -6266,19 +6463,26 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
     addHot(nyX, cardY + 42, tm ? 122 : 205, 22, function () { openNyCountdownPanel(); });
   }
   // 场景卡小菇：摸摸互动 + 来客小菇 + 今日一问入口
+  // 自主走位：主菇在场景卡里几个落脚点之间慢慢溜达（round 21）。
+  // 基准位置由 walkPos 按 t 驱动算出；拎起/落地/抱抱期间冻结走位、画在固定位置。
   var mx = 187;
   var my = cardY + cardH * 0.56;
   var ms = Math.min(1.1, cardH / 270);
+  var _wp = walkPos(t, si, moodState.key, todayWeather().k, cardY, cardH);
+  mx = _wp.x;
+  my = _wp.y;
   drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY);
 }
 // 场景卡里的小菇 + 摸摸互动 + 来客小菇 + 今日一问入口
 function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY) {
-  // 蘑菇绘制位置：拎起跟手 / 落地回弹 / 默认
+  // 走位驱动：每帧 drawHome 在 mx,my 里已写入走位插值位置，本函数只读 mx,my 即可。
+  // 蘑菇绘制位置：拎起跟手 / 落地回弹 / 默认走位位置
   var px = mx, py = my, ps = ms, pdrop = false;
   if (ui.lifted) { px = ui.liftX; py = ui.liftY; ps = ms * 1.08; }
   else if (ui.liftDrop) {
     var dp = clamp(ui.liftDrop.t / 0.32, 0, 1);
     var ease = 1 - (1 - dp) * (1 - dp);
+    // 回弹目标用当前走位位置 mx,my（松手回到它此刻站的点，而不是固定中心）
     px = ui.liftDrop.fromX + (mx - ui.liftDrop.fromX) * ease;
     py = ui.liftDrop.fromY + (my - ui.liftDrop.fromY) * ease + Math.sin(dp * Math.PI) * (1 - dp) * -8;
     pdrop = true;
@@ -6295,12 +6499,19 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   // 小雨天彩蛋：没有道具（含 outfit）的小菇会自己撑一把小花伞（不覆盖既有道具/场景道具）
   if (!prop && !ofProp && todayWeather().k === 'rain') prop = 'umbrella';
   var idlePhase = (t / IDLE_PERIOD) % 1;
+  // 走路视觉：走动期给 drawMushroom 加 walk 进度，落地即停
+  var walkProg = 0;
+  var ws = ui.walkState;
+  if (ws && ws.phase === 'walk' && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0)) {
+    walkProg = ws.progress;
+  }
   var baseOpts = {
     prop: prop, mood: moodState.face, idle: idleAct.k, idlePhase: idlePhase,
     happyMark: moodState.key === 'happy' && ui.petGlow > 0,
     lifted: ui.lifted,
     liftDrop: ui.liftDrop,
-    hug: ui.holding || ui.hugGlow > 0
+    hug: ui.holding || ui.hugGlow > 0,
+    walk: walkProg
   };
   drawMushroom(px, py, ps, cap, t, outfitToOpts(wearOpts(baseOpts)));
   // 来串门的好友小菇（拎起/落地时不画，避免位置错乱）
@@ -6405,7 +6616,7 @@ function dropMushroom() {
   ui.liftDrop = { t: 0, fromX: ui.liftX, fromY: ui.liftY };
   playSfx('tap');
   buzz('light');
-  // 落地点用默认首页蘑菇位置做粒子
+  // 落地点用当前走位位置做粒子（与回弹目标一致）
   var now = new Date();
   var si = ui.slotOverride >= 0 ? ui.slotOverride : slotIndex(now.getHours());
   var slot = SLOTS[si];
@@ -6413,6 +6624,9 @@ function dropMushroom() {
   var cardY = 84;
   var cardH = Math.min(286, Math.max(220, H - 410));
   var mx = 187, my = cardY + cardH * 0.56;
+  // 走位位置：与 drawHomeSceneCard 同一公式，按当前 walkState 算
+  var _wp = walkPos(anim.t, si, liveMood(si).key, todayWeather().k, cardY, cardH);
+  mx = _wp.x; my = _wp.y;
   burst(mx, my - 10, cap.hat, 10);
 }
 // 长按抱抱：+1 互动 + 爱心粒子 + 抱抱余韵 + 台词
@@ -6422,7 +6636,10 @@ function doHug() {
   var cap = capById(state.active || (state.owned[0] && state.owned[0].cap) || 'blue');
   var cardY = 84;
   var cardH = Math.min(286, Math.max(220, H - 410));
+  // 抱抱粒子也用当前走位位置，与视觉一致
   var mx = 187, my = cardY + cardH * 0.56;
+  var _wp = walkPos(anim.t, si, liveMood(si).key, todayWeather().k, cardY, cardH);
+  mx = _wp.x; my = _wp.y;
   state.petCount++;
   ui.petGlow = 2.6;
   ui.hugGlow = 1.6;
