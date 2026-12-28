@@ -173,6 +173,17 @@ var YESTERDAY_REPLY_LINES = [
   '昨天它还在T呢，慢慢来'
 ];
 
+// 那年今日（round 28）：翻回 N 天前的今天时，配一句软软的收尾。
+// 每句 ≤20 字，慢日子口吻；按 hashStr(row.d + '|lastyear|poem') 确定性取，同一天同设备一致。
+var LASTYEAR_LINES = [
+  '那时候它还这么小一只',
+  '翻到旧日子，风还是软的',
+  '把那天叠好，收进帽子里啦',
+  '原来我们已经一起走这么久',
+  '那天的小事，现在看也好暖',
+  '旧时光也慢慢发着光'
+];
+
 var PET_LINES = [
   '帽尖轻轻晃了一下～',
   '它眯起眼睛，好像在笑',
@@ -1203,6 +1214,20 @@ function dayDiff(fromKey, toKey) {
     var b = new Date(String(toKey) + 'T00:00:00').getTime();
     return Math.max(0, Math.round((b - a) / 86400000));
   } catch (e) { return 0; }
+}
+// 那年今日（round 28）快照流：每天翻新时把上一个打开日落一枚极小快照 {d,c,n}。
+// pushSnap：非数组兜底、按 d 去重、升序、超 366 条丢最旧，返回新数组。
+function pushSnap(list, row) {
+  var out = Array.isArray(list) ? list.slice() : [];
+  if (!row || typeof row.d !== 'string' || !row.d) return out;
+  var keep = [];
+  for (var i = 0; i < out.length; i++) {
+    if (out[i] && out[i].d !== row.d) keep.push(out[i]);
+  }
+  keep.push({ d: row.d, c: typeof row.c === 'string' ? row.c : 'blue', n: (typeof row.n === 'number' && row.n >= 0) ? row.n : 0 });
+  keep.sort(function (a, b) { return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
+  if (keep.length > 366) keep = keep.slice(keep.length - 366);
+  return keep;
 }
 function monthKey(d) {
   d = d || new Date();
@@ -4012,7 +4037,8 @@ var state = {
   nestSent: null,
   cards: [],
   cardOwned: [],
-  weatherSeen: {}
+  weatherSeen: {},
+  daySnaps: []
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -4119,6 +4145,24 @@ else {
     }
   }
   state.weatherSeen = _wbKeep;
+}
+// 那年今日快照流归一化：数组兜底 + 逐项过滤（d=YYYY-MM-DD、c 字符串、n 非负数）+ 按 d 去重排序 + 上限 366
+if (!Array.isArray(state.daySnaps)) state.daySnaps = [];
+else {
+  var _ysClean = [];
+  var _ysSeen = {};
+  for (var _ysi = 0; _ysi < state.daySnaps.length; _ysi++) {
+    var _ysr = state.daySnaps[_ysi];
+    if (!_ysr || typeof _ysr !== 'object') continue;
+    if (typeof _ysr.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(_ysr.d)) continue;
+    if (typeof _ysr.c !== 'string' || !_ysr.c) _ysr.c = 'blue';
+    if (typeof _ysr.n !== 'number' || _ysr.n < 0 || !isFinite(_ysr.n)) _ysr.n = 0;
+    if (_ysSeen[_ysr.d]) continue;
+    _ysSeen[_ysr.d] = true;
+    _ysClean.push({ d: _ysr.d, c: _ysr.c, n: _ysr.n });
+  }
+  _ysClean.sort(function (a, b) { return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
+  state.daySnaps = _ysClean.slice(-366);
 }
 function save() {
   try { syncTitles(); } catch (e) {}
@@ -4232,6 +4276,7 @@ function shareTitle(kind, extra) {
     return '小菇小测验：' + zq.q + ' 你能答对吗？';
   }
   if (kind === 'milestone' && extra && extra.egg) return '深夜的小菇 · ' + cap.name + ' 陪你一起醒着';
+  if (kind === 'milestone' && extra && extra.ly) return '翻开 ' + (extra.n || 30) + ' 天前的今天：' + cap.name + ' 那时还在慢慢过日子';
   if (kind === 'milestone') return '和 ' + cap.name + ' 相遇 ' + (extra.n || 1) + ' 天啦，慢日子还在继续';
   if (kind === 'report') return '我的小菇这周走了 ' + (extra.n || 0) + ' 步慢日子，来看看周报';
   if (kind === 'bond') return '我和 ' + cap.name + ' 的亲近度升到「' + (extra.bond || bondInfo(state.petCount).name) + '」啦';
@@ -5217,6 +5262,14 @@ function shareCardKindReport(spec, kind, extra, h) {
     spec.caps = single(activeId, wearOpts({ mood: 'sleepy' }));
     return true;
   }
+  if (kind === 'milestone' && extra && extra.ly) {
+    spec.tag = '那年今日';
+    spec.title = (extra.n || 30) + ' 天前的今天，它也在好好过';
+    spec.sub = '翻开旧时光，风还是软的';
+    spec.note = '今天已相伴 ' + daysTogether() + ' 天';
+    spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
+    return true;
+  }
   if (kind === 'milestone') {
     spec.tag = '纪念日';
     spec.title = '和 ' + h.active.name + ' 相遇 ' + (extra.n || 1) + ' 天啦';
@@ -5782,6 +5835,13 @@ function dailyRefresh() {
         oldNote.reply = replyFor(oldNote.text);
       }
     }
+    // 那年今日（round 28）：每天翻新时，把上一个打开日收进快照流
+    try {
+      if (prevOpen) {
+        var _ysMark = state.dayMarks && state.dayMarks[prevOpen];
+        state.daySnaps = pushSnap(state.daySnaps, { d: prevOpen, c: (_ysMark && _ysMark.c) || state.active || 'blue', n: (_ysMark && _ysMark.n) || 0 });
+      }
+    } catch (e) {}
     checkMilestones();
     var tm = termFor(td);
     if (tm && tm.md) addTermStamp(tm.md);
@@ -8462,6 +8522,76 @@ function dismissAwaitNote() {
   if (state.awaitNote) { state.awaitNote.read = true; save(); }
   closeOtherPanels();
 }
+
+// ---------- 那年今日（round 28）----------
+// 档位 30/100/365：从大到小算 N 天前的今天，在 daySnaps 里找命中的那一天；找不到退而求最近一档。
+// 返回 {row, gap, tier} 或 null。row = {d,c,n}。
+function lastYearSnap() {
+  var snaps = state.daySnaps;
+  if (!Array.isArray(snaps) || !snaps.length) return null;
+  var td = todayKey();
+  var tiers = [365, 100, 30];
+  for (var i = 0; i < tiers.length; i++) {
+    var t = tiers[i];
+    var target = addDays(td, -t);
+    for (var j = 0; j < snaps.length; j++) {
+      if (snaps[j].d === target) return { row: snaps[j], gap: t, tier: t };
+    }
+  }
+  return null;
+}
+function openLastYearPanel() { closeOtherPanels(); ui.panel = 'lastYear'; }
+function drawLastYearPanel(t) {
+  var snap = lastYearSnap();
+  var cardH = Math.min(420, Math.max(330, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 70, 110);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('那年今日', '把日子往前翻一页', cardY + 28);
+  if (!snap || !snap.row) {
+    text(fitText('日子还太新——再过满 30 天', 260, 12), 187, cardY + cardH / 2 - 18, 12, C.ink, 'center', 'bold');
+    text(fitText('这里就会翻开第一页旧时光', 260, 11), 187, cardY + cardH / 2 + 4, 11, C.ink2, 'center');
+    drawButton(119, cardY + cardH - 56, 138, 30, '知道啦', C.pink, '#FFFFFF', 11, function () { closeOtherPanels(); });
+    drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+    return;
+  }
+  var row = snap.row;
+  var gap = snap.gap;
+  // 小菇插画：用那一天戴的 cap
+  var cap = capById(row.c || 'blue');
+  var scY = cardY + 78;
+  ctx.save();
+  ctx.beginPath(); rr(44, scY, 287, 92, 14); ctx.clip();
+  drawScene(44, scY, 287, 92, 'morning', t);
+  ctx.restore();
+  rr(44, scY, 287, 92, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
+  drawMushroom(187, scY + 70, 0.5, cap, t, wearOpts({ mood: 'happy' }));
+  // 主标题：那一天 · N 天前的今天
+  text(fitText(dayLabel(row.d) + ' · ' + gap + ' 天前的今天', 260, 13), 187, scY + 116, 13, C.ink, 'center', 'bold');
+  // 派生小字：那天的天气 / 那天的日记
+  var wt = weatherOf(row.d);
+  text(fitText(wt.g + ' ' + wt.name + ' · ' + wt.line, 270, 10.5), 187, scY + 134, 10.5, C.ink2, 'center');
+  var dEntry = null;
+  try { dEntry = (diaryEntries(row.d) || [])[0]; } catch (e) { dEntry = null; }
+  var dTitle = (dEntry && dEntry.title) ? dEntry.title : '慢慢过的一天';
+  text(fitText('『' + dTitle + '』', 270, 10.5), 187, scY + 150, 10.5, C.ink2, 'center');
+  // 互动一行：那一天摸了 N 下 · 当时已相伴 X 天
+  var togetherThen = 1;
+  try { togetherThen = dayDiff(state.firstDay || row.d, row.d) + 1; } catch (e) { togetherThen = 1; }
+  text(fitText('那一天摸了 ' + (row.n || 0) + ' 下 · 当时已相伴 ' + Math.max(1, togetherThen) + ' 天', 270, 10), 187, scY + 168, 10, '#9A7A5C', 'center');
+  // 软文案收尾
+  var poem = LASTYEAR_LINES[hashStr(row.d + '|lastyear|poem') % LASTYEAR_LINES.length];
+  text(fitText(poem, 270, 11), 187, scY + 188, 11, '#B06D5F', 'center', 'bold');
+  // 节气小胶囊（如果那天正好是节气/节日）
+  var tm = termByMd(row.d.slice(5));
+  if (tm) {
+    fillRR(104, cardY + cardH - 96, 166, 22, 11, 'rgba(255,253,249,0.92)');
+    text(fitText('❋ ' + tm.name + ' · ' + tm.line, 150, 9.5), 187, cardY + cardH - 80, 9.5, '#7A6353', 'center');
+  }
+  drawButton(44, cardY + cardH - 56, 138, 30, '✦ 晒这一天', '#F8E9E1', '#B06D5F', 11, function () { doShare('milestone', { n: gap, ly: 1 }); });
+  drawButton(194, cardY + cardH - 56, 137, 30, '知道啦', C.pink, '#FFFFFF', 11, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
 function drawAwaitNotePanel(t) {
   var aw = state.awaitNote;
   if (!aw || !aw.d || aw.d !== todayKey()) { closeOtherPanels(); return; }
@@ -9926,6 +10056,8 @@ function drawReportPanel(t) {
   drawButton(136, btnY, 96, 34, '✦ 周报长图', '#EAF1E5', '#597A5C', 11, function () { openReportPoster(); });
   drawButton(242, btnY, 102, 34, '✦ 月度手账', '#FFF3DC', '#8A6A3C', 11, function () { openMonthPoster(); });
   drawButton(242, btnY + 38, 102, 28, '✦ 年度报告', '#F8E9E1', '#B06D5F', 10.5, function () { openYearPoster(); });
+  // 那年今日（round 28）：周报第二行的空位入口，翻开 N 天前的快照
+  drawButton(30, btnY + 38, 96, 28, '✦ 那年今日', '#F8E9E1', '#B06D5F', 10.5, function () { openLastYearPanel(); });
   drawOverlayClose(cardY + cardH - 34, function () { closeOtherPanels(); });
   // 慢生活回顾：两张软卡片（本周高光 + 本月最暖回信）紧贴按钮区下方
   drawReviewCards(t, btnY + 66);
@@ -10445,6 +10577,7 @@ function drawPanels(t) {
   else if (ui.panel === 'redeem') drawRedeemPanel(t);
   else if (ui.panel === 'awaitNote') drawAwaitNotePanel(t);
   else if (ui.panel === 'weatherBook') drawWeatherBookPanel(t);
+  else if (ui.panel === 'lastYear') drawLastYearPanel(t);
   else closeOtherPanels();
 }
 
@@ -10727,7 +10860,7 @@ function triggerEaster(pose, x, y) {
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
-  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.k || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || ''].join('|');
+  return [q.scene || '', q.d || '', q.gid || '', q.cap || '', q.with || '', q.pct || '', q.a || '', q.lines || '', q.qi || '', q.msg || '', q.e || '', q.n || '', q.k || '', q.md || '', q.lid || '', q.wish || '', q.want || '', q.host || '', q.acts || '', q.xid || '', q.goal || '', q.wk || '', q.mine || '', q.id || '', q.wid || '', q.rc || '', q.rid || '', q.ans || '', q.wcap || '', q.ch || '', q.open || '', q.ev || '', q.line || '', q.next || '', q.act || '', q.m || '', q.qid || '', q.u || '', q.nm || '', q.ny || '', q.did || '', q.dc || '', q.ly || ''].join('|');
 }
 function friendSceneHint(scene, capId, q) {
   var cap = capById(gapCapFallback(capId));
