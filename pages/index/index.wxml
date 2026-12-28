@@ -9,3 +9,11 @@
   bindtouchcancel="onTouchCancel"
 ></canvas>
 <view class="diag" wx:if="{{diag}}">{{diag}}</view>
+<view class="share-mask" wx:if="{{shareSheet}}" catchtap="onShareClose">
+  <view class="share-pop" style="left:{{sharePopX}}px;top:{{sharePopY}}px;" catchtap="onPopTap">
+    <view class="share-pop-title">把这份小日子送给朋友</view>
+    <view class="share-pop-desc">{{shareTitle}}</view>
+    <button class="share-pop-btn" open-type="share">✦ 点这里转发给朋友</button>
+    <view class="share-pop-close" catchtap="onShareClose">先不了</view>
+  </view>
+</view>

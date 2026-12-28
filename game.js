@@ -4387,9 +4387,14 @@ function sharePoster() {
 }
 function savePoster() {
   var file = posterToFile();
-  var isMoment = ui.poster && ui.poster.mode === 'moment';
+  var mode = ui.poster && ui.poster.mode;
+  var isMoment = mode === 'moment';
   if (!file) {
-    showToast(isMoment ? '当前环境暂不支持保存图片，先在真机试试吧' : '当前环境暂不支持保存图片，可以先转发给朋友');
+    var fk = mode === 'report' ? 'report' : (mode === 'compat' || mode === 'comic' ? 'compat' : (mode === 'month' || mode === 'year' ? 'daily' : mode));
+    var fe = {};
+    if (fk === 'report') fe.n = weeklyReport().total;
+    if (fk === 'compat' && ui.poster) { fe.cap = ui.poster.cap; fe.with = ui.poster.other; fe.pct = ui.poster.pct; }
+    shellShareFallback(fk || 'daily', fe, '图片保存要真机，先直接转发给朋友吧');
     return;
   }
   if (isMoment) saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function (act) { markMomentShared(act === 'share' ? 'share' : 'save'); });
@@ -4400,7 +4405,17 @@ function savePoster() {
 }
 function shareMomentPoster() {
   var file = posterToFile();
-  if (!file) { showToast('当前环境暂不支持分享图片，先在真机试试吧'); return; }
+  if (!file) {
+    var extra = {};
+    if (ui.poster) {
+      extra.cap = ui.poster.cap || state.active || 'blue';
+      extra.e = todayEventIdx();
+      var ans = (state.dailyAnswers && state.dailyAnswers[todayKey()]) || '';
+      if (ans) extra.a = cleanText(ans, 24);
+    }
+    shellShareFallback('moment', extra, '朋友圈长图要真机生成，先直接转发给朋友吧');
+    return;
+  }
   if (WX.showShareImageMenu) {
     try {
       WX.showShareImageMenu({
@@ -4414,11 +4429,11 @@ function shareMomentPoster() {
   saveImageToAlbum(file, '保存好啦，打开朋友圈选这张图吧', function () { markMomentShared('save'); });
 }
 function shareSticker() {
-  if (IS_SHELL) { showToast('当前环境暂不能生成图片，先在真机试试吧'); return; }
+  if (IS_SHELL) { shellShareFallback('sticker', {}, '表情包图片要真机生成，先直接转发给朋友吧'); return; }
   openPosterPanel('sticker');
 }
 function sharePostcard() {
-  if (IS_SHELL) { showToast('当前环境暂不能生成图片，先在真机试试吧'); return; }
+  if (IS_SHELL) { shellShareFallback('postcard', {}, '明信片图片要真机生成，先直接转发给朋友吧'); return; }
   openPosterPanel('postcard');
 }
 function closePoster() { ui.panel = ''; ui.poster = null; ui.posterRect = null; }
@@ -6834,7 +6849,7 @@ function renderQrImage() {
 }
 function saveQrCard() {
   var file = renderQrImage();
-  if (!file) { showToast('当前环境暂不能保存图片，先在真机试试吧'); return; }
+  if (!file) { shellShareFallback('daily', {}, '分享码图片要真机保存，先直接转发给朋友吧'); return; }
   saveImageToAlbum(file, '分享码保存好啦，发给朋友扫一扫吧');
 }
 function openQrCard() { closeOtherPanels(); ui.panel = 'qrcard'; }
@@ -6855,6 +6870,13 @@ function shareQuery(kind, extra) {
     }
   }
   return q;
+}
+// 壳模式统一降级：图片导出依赖小游戏离屏 toTempFilePathSync，云端小程序预览下不可用。
+// 这类入口不再只弹「暂不支持」，统一转成页内 <button open-type="share"> 转发浮层，
+// 让晒一晒里每一个分享/保存按钮都能直接把小日子发给朋友。
+function shellShareFallback(kind, extra, tip) {
+  if (tip) showToast(tip);
+  doShare(kind, extra || {});
 }
 function doShare(kind, extra) {
   extra = extra || {};
