@@ -153,6 +153,14 @@ var SIT_LINES = [
   '坐下来，脚趾头都是暖的',
   '就用这个姿势待一会儿'
 ];
+// 午后小憩（round 48）：si===3（午后）命中窗时主菇短暂 nap 姿态 + 台词条一句应景话。
+// 纯派生（napDue 每 6 拍约 28 秒窗一次、1/5 概率、同窗一致），不进存档/ui/snapshot/分享卡。
+var NAP_LINES = [
+  '午后的小盹只有三分钟',
+  '阳光晒到帽尖，眯一会儿',
+  '帽檐压下来，世界静一会儿',
+  '打个小盹，风替我守着'
+];
 // 低打扰温柔提醒（round 36）：同一次久坐里互动很多时，小菇轻轻劝歇一会儿。
 // 一段坐姿最多一次（sessBreakTold 门），静置 5 分钟视为换了一段，重来。
 // 台词按 hashStr('break|'+todayKey()) 当天确定，同一台设备全天同一句。
@@ -8224,10 +8232,15 @@ function drawHome(t) {
     var sitNow = !!(wsNow && wsNow.phase !== 'walk' && wsNow.toSpot && wsNow.toSpot.k === 'mat' && walkDecoCushion() && !ui.holding);
     var wl = walkLine(t, si, moodState.key, todayWeather().k);
     // 优先级：拎起/抱抱（上面分支）> 走动期「正慢慢踱到…」/坐蒲团 SIT_LINES > 情绪事件偶拍 why
-    //   > 节气日偶数拍应景话 > 停留相偶数拍天气碎碎念 > 奇数拍 idleAct / cap.desc。
-    // 节气节日陪伴（round 41）；情绪事件（moodState.ev）优先于节气句/天气句，避免好客/想你/满足/开心被挤没。
+    //   > 午后小憩偶数拍 NAP_LINES（round 48，主菇命中窗且停留相）> 节气日偶数拍应景话
+    //   > 停留相偶数拍天气碎碎念 > 奇数拍 idleAct / cap.desc。
+    // 节气节日陪伴（round 41）；情绪事件（moodState.ev）优先于小憩/节气句/天气句，避免好客/想你/满足/开心被挤没。
+    var _beatNap = Math.floor(t / IDLE_PERIOD);
+    var _wsNap = ui.walkState;
+    var _napNowLine = napDue(todayKey(), si, _beatNap) && _wsNap && _wsNap.phase !== 'walk' && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0) && !ui.easterFx && !ui.comingOver;
     if (wl && ((wsNow && wsNow.phase === 'walk') || sitNow)) line = wl;
     else if (moodState.ev && beat % 2 === 0) line = moodState.why;
+    else if (_napNowLine && beat % 2 === 0) line = NAP_LINES[hashStr('napline|' + todayKey() + '|' + Math.floor(_beatNap / 6)) % NAP_LINES.length];
     else if (tmNow && beat % 2 === 0) line = termCompanyLine(tmNow);
     else if (wl) line = wl;
     else if (moodState.ev) line = idleAct.text;
@@ -8413,8 +8426,12 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   if (ws && ws.phase === 'walk' && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0)) {
     walkProg = ws.progress;
   }
+  // 午后小憩（round 48）：si===3 且命中窗、停留相、非手势/彩蛋时，主菇短暂 nap 姿态覆盖原待机。
+  // 纯姿态（drawMushroom 现成 idle:'nap'），不碰收益、不进存档/分享卡；拎起/彩蛋等瞬时态天然优先。
+  var _napBeat = Math.floor(t / IDLE_PERIOD);
+  var _napNow = napDue(todayKey(), si, _napBeat) && ws && ws.phase !== 'walk' && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0) && !ui.easterFx && !ui.comingOver;
   var baseOpts = {
-    prop: prop, mood: moodState.face, idle: idleAct.k, idlePhase: idlePhase,
+    prop: prop, mood: moodState.face, idle: _napNow ? 'nap' : idleAct.k, idlePhase: _napNow ? 0 : idlePhase,
     happyMark: moodState.key === 'happy' && ui.petGlow > 0,
     lifted: ui.lifted,
     liftDrop: ui.liftDrop,
@@ -8816,11 +8833,32 @@ function drawHomeEncounter(t, si, cardY) {
   }
 }
 
-// 两只共处小动作（round 40）：solo 各玩各的（原样）/ sit 并排坐 / bump 碰伞跳一跳 / lean 靠一下。
+// 两只共处小动作（round 40 + round 48）：solo 各玩各的（原样）/ sit 并排坐 / bump 碰伞跳一跳 /
+//   lean 靠一下 / sulk 背对背闹别扭 / makeup 并排坐和好（共享一颗小心心）。
 // 每 2 个待机拍按 (当天, 时段, 拍/2) 确定性选一次——同天同时段同拍所有设备一致。
-var BUDDY_TOGETHER = ['solo', 'sit', 'bump', 'lean'];
-function buddyTogetherMode(td, si, beat) {
-  return BUDDY_TOGETHER[hashStr(td + '|buddyto|' + si + '|' + Math.floor(beat / 2)) % BUDDY_TOGETHER.length];
+var BUDDY_TOGETHER = ['solo', 'sit', 'bump', 'lean', 'sulk', 'makeup'];
+function buddyTogetherMode(td, si, beat, affinity) {
+  var h = hashStr(td + '|buddyto|' + si + '|' + Math.floor(beat / 2));
+  var m = BUDDY_TOGETHER[h % BUDDY_TOGETHER.length];
+  // 合拍度高的两只不打 sulk：用去掉 sulk 的 5 元池重算（solo/sit/bump/lean/makeup）。
+  // 不传 affinity（或 <4）时行为与旧版完全一致（hash 全 6 元池）。
+  if (m === 'sulk' && typeof affinity === 'number' && affinity >= 4) {
+    var _noSulk = ['solo', 'sit', 'bump', 'lean', 'makeup'];
+    m = _noSulk[h % _noSulk.length];
+  }
+  return m;
+}
+// 伙伴合拍度（round 48）：一对伙伴小菇的当日确定性「合拍度」1~5，同天同对一致；
+// sort 保证 A+B 与 B+A 相同（顺序无关）。>=4 的日子不打 sulk。
+function buddyPairAffinity(td, capA, capB) {
+  var pair = [String(capA || ''), String(capB || '')];
+  pair.sort();
+  return 1 + hashStr('buddypair|' + String(td || '') + '|' + pair.join('+')) % 5;
+}
+// 午后小憩判定（round 48）：si===3 且每 6 拍窗（约 28 秒）hash 1/5 命中；同窗同设备一致。
+function napDue(td, si, beat) {
+  if (si !== 3) return false;
+  return hashStr('nap|' + String(td || '') + '|' + Math.floor(beat / 6)) % 5 === 0;
 }
 // 首页伙伴小菇：当天确定性出场阵容（hashStr 选定），两侧错落待机；有串门好友时只出 1 只且挪位避让。
 function drawHomeBuddies(t, si, mx, my, ms, cardY) {
@@ -8853,9 +8891,10 @@ function drawHomeBuddies(t, si, mx, my, ms, cardY) {
   // 两侧偏下位置（相对主菇）：避开今日一问入口 cardY+66（在场景框内底部，小菇偏下不撞）
   var bs = Math.max(0.45, ms * 0.6);
   var beat = Math.floor(t / IDLE_PERIOD);
-  // 两只共处（round 40）：仅当真正两只伙伴（无来客）时按 buddyTogetherMode 选动作；
+  // 两只共处（round 40 + 48）：仅当真正两只伙伴（无来客）时按 buddyTogetherMode 选动作；
   // 单只/有客一律 'solo' → 走原样位置与待机（与原版本逐字节一致）。
-  var together = picked.length >= 2 ? buddyTogetherMode(td, si, beat) : 'solo';
+  // round 48：两只时传当日合拍度 buddyPairAffinity（>=4 的日子不打 sulk）。
+  var together = picked.length >= 2 ? buddyTogetherMode(td, si, beat, buddyPairAffinity(td, picked[0].id, picked[1].id)) : 'solo';
   for (var p = 0; p < picked.length; p++) {
     var bx, by;
     if (hasGuest) { bx = mx - 104; by = my + 30; }
@@ -8878,11 +8917,33 @@ function drawHomeBuddies(t, si, mx, my, ms, cardY) {
         // 靠一下：两只靠拢，右边那只轻轻歪靠（sway），左边保持原待机
         bx = (p === 0) ? mx - 84 : mx + 76; by = my + 34;
         if (p === 1) idleK = 'sway';
+      } else if (together === 'sulk') {
+        // 闹别扭：两只背对背——左边拉帽檐生闷气（brim），右边背过去听风（listen）
+        bx = (p === 0) ? mx - 95 : mx + 108; by = (p === 0) ? my + 32 : my + 34;
+        idleK = (p === 0) ? 'brim' : 'listen';
+      } else if (together === 'makeup') {
+        // 和好：两只靠得比 lean 更近，并排坐着
+        bx = (p === 0) ? mx - 70 : mx + 70; by = my + 36; sits = 1;
       }
     }
     var opts = wearOpts({ prop: '', mood: 'happy', idle: idleK, idlePhase: idlePhase });
     if (sits) opts.sit = 1;
     drawMushroom(bx, by, bs, picked[p], t + (p ? 1.1 : 0.7), opts);
+  }
+  // 和好时的共享小心心（round 48）：只在 together==='makeup' 时画一颗呼吸的爱心在两菇中间偏上。
+  // 纯字面量绘制（无新对象、无随机），不进分享卡（drawShareCard 直接 drawScene 不经过这里）。
+  if (together === 'makeup') {
+    var hx = mx, hy = my - 52, hs = 0.9 + Math.sin(t * 2) * 0.1;
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = 'rgba(240,166,190,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(hx, hy + 7 * hs);
+    ctx.bezierCurveTo(hx - 10 * hs, hy - 6 * hs, hx - 10 * hs, hy + 4 * hs, hx, hy + 9 * hs);
+    ctx.bezierCurveTo(hx + 10 * hs, hy + 4 * hs, hx + 10 * hs, hy - 6 * hs, hx, hy + 7 * hs);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 }
 // 拎起落地：回弹动画 + 音效 + 震动 + 粒子
