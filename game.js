@@ -72,6 +72,19 @@ var CAP_TONES = {
   star:   { p: '…',    pet: ['把星星装进口袋了～','很安静，你也安静听嘛','…今天又收到一颗星','嘘，星星在睡觉呢'], reply: ['…','嗯，'] }
 };
 
+// ---------- 个体小性格（round 43）----------
+// 每只小菇按 uid + 款式派生一个"小性子"（同设备同款永远一致，零存档字段）。
+// k=性子类别；name=图鉴展示名；line=图鉴一句说明（≤14 字）；pet=摸菇性格句池（≥3 条 ≤16 字，
+// 约 30% 的摸菇台词换成性格句，其余仍是 round 13 的口吻池）。文案软软的，7 款通吃，
+// 与 CAP_TONES 不重复意象（口吻池写"当时的场景"，这里写"它独有的小动作/小爱好"）。
+var CAP_NATURES = [
+  { k: 'clingy', name: '黏人',  line: '一步不离地跟着你', pet: ['悄悄挪到你的影子里', '帽柄勾着你袖口不放', '你走慢点，它想跟上', '就想在你旁边待一会儿'] },
+  { k: 'solo',   name: '独行',  line: '喜欢自己慢慢溜达', pet: ['它先自己转一小圈哦', '独行的小习惯，别介意嘛', '在角落里偷偷看你呢', '一个人溜达，也想着你'] },
+  { k: 'curious', name: '好奇', line: '对什么都想凑近闻闻', pet: ['凑近了你的指尖闻闻', '又发现一个小角落啦', '歪着头打量你呢', '小鼻子动了动，在好奇'] },
+  { k: 'easyfood', name: '小馋嘴', line: '兜里永远揣着小饼干', pet: ['分你半块小饼干，嘘', '嚼着什么，腮帮鼓鼓的', '闻到香味就迈不动步啦', '小口袋里又翻出一颗糖'] },
+  { k: 'shy',     name: '害羞', line: '被盯着看就会脸红', pet: ['把脸埋进伞盖里啦', '帽尖悄悄红了一下', '被你看害羞了啦…', '躲起来又忍不住偷看'] }
+];
+
 // ---------- 时段 ----------
 var SLOTS = [
   { h: 6,  name: '暖阳初醒', act: '伸了个懒腰，帽尖还挂着露水', mood: '困乎乎', mKey: 'sleepy', scene: 'morning' },
@@ -838,6 +851,32 @@ function setName(name) {
   save();
   reportScore(true);
   showToast('好啦，以后朋友会看到「' + n + '」');
+}
+// 个体小性格起名（round 43）：每只小菇可起一个 ≤8 字的软软名字，本地私密，不进分享/好友榜。
+// petName(capId) 读名字（无则空串）；renamePet(capId) 走 askText（与 setName 同套路）。
+function petName(capId) {
+  if (!capId) return '';
+  if (!state.petNames || typeof state.petNames !== 'object') return '';
+  var v = state.petNames[capId];
+  return (typeof v === 'string') ? v : '';
+}
+function renamePet(capId) {
+  if (!isValidCap(capId)) return;
+  if (!isOwned(capId)) { showToast('还没把它带回家，先抽到它吧'); return; }
+  var c = capById(capId);
+  if (!WX.showModal) { showToast('这台设备暂时没法输入哦'); return; }
+  askText('给' + c.name + '起个名字', '八个字以内，软软的', function (name) {
+    var n = cleanText(name, 8);
+    if (!n) return; // 空输入自然放弃，不提示
+    if (!state.petNames || typeof state.petNames !== 'object') state.petNames = {};
+    state.petNames[capId] = n;
+    // 上限 50 条，超了丢最早（与归一化同口径）
+    var _order = [];
+    for (var _k in state.petNames) if (state.petNames.hasOwnProperty(_k)) _order.push(_k);
+    while (_order.length > 50) { var _d = _order.shift(); delete state.petNames[_d]; }
+    save();
+    showToast('好啦，以后就叫「' + n + '」');
+  });
 }
 // 菇友档案：uid → {name, cap, met, acts, notes}；acts 统计互动次数，notes 存最近一条动态
 function mateOf(uid, name, capId) {
@@ -4414,11 +4453,26 @@ function capTone(capId) {
   var id = (capId && capId.id) ? capId.id : capId;
   return CAP_TONES[id] || CAP_TONES.blue;
 }
-// 摸菇台词：按 cap + 当天 + petCount 确定性选一条，同天同次序一致
+// 个体小性格（round 43）：按 uid + 款式派生一个"小性子"，同设备同款永远一致，零存档字段。
+// uid 为空时临时补一个（只改字段不调 save()，避免 boot 期提前触发 save/reportScore）；
+// 实际 uid 由 myUid() 懒生成并持久化，这里只是兜底让 capNature 在 uid 还没生成时也有稳定返回。
+function capNature(capId) {
+  var id = (capId && capId.id) ? capId.id : capId;
+  if (!id) id = 'blue';
+  var uid = (state && state.uid) || '';
+  if (!uid) { uid = state.uid = makeUid(); }
+  return CAP_NATURES[hashStr('nature|' + uid + '|' + id) % CAP_NATURES.length];
+}
+// 摸菇台词：按 cap + 当天 + petCount 确定性选一条，同天同次序一致。
+// round 43：约 30% 的摸菇台词换成"个体小性格"句（hashStr('petn|...') % 10 < 3），
+// 其余仍是 round 13 的口吻池——保持口吻系统与历史版本逐字节兼容。
 function petLine(cap) {
-  var t = capTone((cap && cap.id) ? cap.id : (state && state.active) || 'blue');
+  var id = (cap && cap.id) ? cap.id : (state && state.active) || 'blue';
+  var t = capTone(id);
   var pool = t.pet;
   var pc = (state && state.petCount) || 0;
+  var nat = capNature(id);
+  if (nat && nat.pet && nat.pet.length && hashStr('petn|' + todayKey() + '|' + pc) % 10 < 3) pool = nat.pet;
   return pool[hashStr('pet|' + todayKey() + '|' + pc) % pool.length];
 }
 // ---------- 部位级触摸（round 23）----------
@@ -4600,6 +4654,7 @@ var state = {
   cardOwned: [],
   weatherSeen: {},
   daySnaps: [],
+  petNames: {},
   numVol: 1,
   energyNotes: []
 };
@@ -4655,6 +4710,30 @@ state.life.owl = !!state.life.owl;
 if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
 if (typeof state.uid !== 'string' || !state.uid) state.uid = '';
 if (typeof state.uname !== 'string') state.uname = '';
+// 个体小性格起名（round 43）：capId → 名字 ≤8 字。非对象兜 {}；只留合法 capId key，
+// 值走 cleanText(v, 8)，清洗后为空删 key；上限 50 条，超了丢最早（按插入顺序遍历）。
+if (!state.petNames || typeof state.petNames !== 'object' || Array.isArray(state.petNames)) {
+  state.petNames = {};
+} else {
+  var _pnKeep = {};
+  var _pnOrder = [];
+  for (var _pnK in state.petNames) {
+    if (!state.petNames.hasOwnProperty(_pnK)) continue;
+    if (!isValidCap(_pnK)) continue;
+    var _pnV = state.petNames[_pnK];
+    if (typeof _pnV !== 'string') continue;
+    _pnV = cleanText(_pnV, 8);
+    if (!_pnV) continue;
+    if (_pnKeep.hasOwnProperty(_pnK)) continue; // 重复 key 去重，留先出现的
+    _pnKeep[_pnK] = _pnV;
+    _pnOrder.push(_pnK);
+  }
+  while (_pnOrder.length > 50) {
+    var _drop = _pnOrder.shift();
+    delete _pnKeep[_drop];
+  }
+  state.petNames = _pnKeep;
+}
 if (typeof state.petStreakDays !== 'number' || state.petStreakDays < 0) state.petStreakDays = 0;
 if (!state.mates || typeof state.mates !== 'object') state.mates = {};
 if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
@@ -7894,7 +7973,8 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   fillRR(122, cardY + 12, 62, 24, 12, 'rgba(255,253,249,0.75)');
   text(fitText(moodState.label, 50, 11), 153, cardY + 24, 11, C.ink2, 'center');
   fillRR(277, cardY + 12, 70, 24, 12, 'rgba(255,253,249,0.88)');
-  text(cap.name, 312, cardY + 24, 11, C.ink, 'center', 'bold');
+  // round 43：起名后优先显示玩家起的名字（本地私密，不进分享/好友榜），位置尺寸不变。
+  text(fitText(petName(cap.id) || cap.name, 62, 11), 312, cardY + 24, 11, C.ink, 'center', 'bold');
   // 天气牌：当天天气（同一天全设备一致），宽度按实际文字计算
   var wt = todayWeather();
   ctx.font = 'normal 11px ' + FONT;
@@ -9028,11 +9108,26 @@ function drawCapBook(y, t) {
     fillRR(cx, cy, 155, 84, 14, got ? '#FDF7EF' : '#F5F1EB', got ? C.line : '#EAE5DE', 1);
     if (got) {
       drawMushroom(cx + 38, cy + 42, 0.38, c, t, wearOpts({}));
-      text(c.name, cx + 72, cy + 26, 12.5, C.ink, 'left', 'bold');
-      text(c.trait + (c.rare ? ' · 隐藏' : ''), cx + 72, cy + 46, 10, c.rare ? '#B98A38' : C.ink2);
+      // round 43：起名后展示玩家起的名字（粗），原品种名并入 trait 行；性格名塞进相遇行前。
+      var pn = petName(c.id);
+      var nat = capNature(c.id);
+      if (pn) {
+        text(pn, cx + 72, cy + 26, 12.5, C.ink, 'left', 'bold');
+        text(fitText((c.rare ? '· 隐藏 · ' : '') + c.name + ' · ' + c.trait, 80, 10), cx + 72, cy + 46, 10, c.rare ? '#B98A38' : C.ink2);
+      } else {
+        text(c.name, cx + 72, cy + 26, 12.5, C.ink, 'left', 'bold');
+        text(fitText((c.rare ? '· 隐藏 · ' : '') + c.trait, 80, 10), cx + 72, cy + 46, 10, c.rare ? '#B98A38' : C.ink2);
+      }
       var metDay = '';
       for (var o = 0; o < state.owned.length; o++) if (state.owned[o].cap === c.id) metDay = state.owned[o].day || '';
-      text(metDay ? metDay.slice(5).replace('-', '.') + ' 相遇' : '已收进菇窝', cx + 72, cy + 66, 9.5, '#9CB69A');
+      var line2 = metDay ? metDay.slice(5).replace('-', '.') + ' 相遇' : '已收进菇窝';
+      if (nat && nat.name) line2 = nat.name + ' · ' + line2;
+      text(fitText(line2, 80, 9.5), cx + 72, cy + 66, 9.5, '#9CB69A');
+      // ✎ 改名按钮（卡右上角内侧，≤16×16，不与帽子绘制 cx+38 / 名字行重叠）
+      addHot(cx + 134, cy + 8, 16, 16, (function (cid) { return function () { renamePet(cid); }; })(c.id));
+      ctx.font = 'normal 11px ' + FONT;
+      ctx.fillStyle = '#B0A99A';
+      ctx.fillText('✎', cx + 138, cy + 19);
     } else {
       ctx.fillStyle = '#DCD5CC';
       ctx.beginPath(); ctx.arc(cx + 38, cy + 42, 20, Math.PI, Math.PI * 2); ctx.fill();
