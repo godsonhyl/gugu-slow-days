@@ -190,6 +190,19 @@ var LASTYEAR_LINES = [
   '旧时光也慢慢发着光'
 ];
 
+// 情绪收纳（round 34）：把烦心事交给小菇，次日它回一句软话。
+// ≥6 句 ≤22 字，慢日子口吻、不评判不催促；按 hashStr('energy|'+d+'|'+id) 确定性取，同条目重开一致。
+var ENERGY_REPLY_LINES = [
+  '这件事你抱着走了一天，给我一段就够',
+  '昨晚收好的那句话，今天替你轻轻放下',
+  '它没有变小，但你比我抱得动',
+  '慢慢来，我陪你把今天收尾',
+  '烦心事在我帽子里睡了一夜，现在软一点了',
+  '今天也辛苦啦，剩下的是我的',
+  '你不用都解决，能交给我就是好的',
+  '这一句先放我这儿，明天再慢慢看'
+];
+
 var PET_LINES = [
   '帽尖轻轻晃了一下～',
   '它眯起眼睛，好像在笑',
@@ -2978,6 +2991,25 @@ function sendNightCard() {
   showToast('晚安卡寄出去啦，愿朋友做个好梦');
   requestComeback();
 }
+// 情绪收纳（round 34）：把烦心事写进帽子，次日早上小菇回一句软话（私密、不分享）。
+// 回信确定：ENERGY_REPLY_LINES 按 hashStr('energy|'+d+'|'+id) 取，同条目重开一致；无 AI 依赖。
+function energyReplyFor(en) {
+  var pool = ENERGY_REPLY_LINES;
+  return pool[hashStr('energy|' + en.d + '|' + en.id) % pool.length];
+}
+function stashEnergyNote(msg) {
+  if (msg == null) msg = '';
+  msg = cleanText(String(msg), 40);
+  if (!msg) { showToast('写一句给它的悄悄话吧'); return; }
+  if (!Array.isArray(state.energyNotes)) state.energyNotes = [];
+  state.energyNotes.push({ id: newId('en'), msg: msg, d: todayKey(), day: addDays(todayKey(), 1), reply: '' });
+  if (state.energyNotes.length > 20) state.energyNotes = state.energyNotes.slice(-20);
+  playSfx('letter');
+  buzz('light');
+  burst(187, 240, '#E8D5C4', 8);
+  showToast('小菇把烦心事抱进帽子里了');
+  save();
+}
 function receiveNightCard(q) {
   var msg = cleanText(qVal(q, 'msg'), 40) || pickOne(NIGHT_LINES);
   var cap = capById(qVal(q, 'cap'));
@@ -4326,7 +4358,8 @@ var state = {
   cardOwned: [],
   weatherSeen: {},
   daySnaps: [],
-  numVol: 1
+  numVol: 1,
+  energyNotes: []
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -4456,6 +4489,29 @@ else {
 if (typeof state.numVol !== 'number' || isNaN(state.numVol)) state.numVol = 1;
 else if (state.numVol < 0) state.numVol = 0;
 else if (state.numVol > 1) state.numVol = 1;
+// 情绪收纳（round 34）归一化：数组兜底 + 逐项过滤（id 字符串 / msg 非空 / d 匹配日期）+ 按 id 去重 + 20 条上限
+if (!Array.isArray(state.energyNotes)) state.energyNotes = [];
+else {
+  var _enClean = [];
+  var _enSeen = {};
+  for (var _eni = 0; _eni < state.energyNotes.length; _eni++) {
+    var _enr = state.energyNotes[_eni];
+    if (!_enr || typeof _enr !== 'object') continue;
+    if (typeof _enr.id !== 'string' || !_enr.id) continue;
+    if (typeof _enr.msg !== 'string' || !_enr.msg) continue;
+    if (typeof _enr.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(_enr.d)) continue;
+    if (_enSeen[_enr.id]) continue;
+    _enSeen[_enr.id] = true;
+    _enClean.push({
+      id: _enr.id,
+      msg: String(_enr.msg).slice(0, 40),
+      d: _enr.d,
+      day: (typeof _enr.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(_enr.day)) ? _enr.day : addDays(_enr.d, 1),
+      reply: (typeof _enr.reply === 'string') ? _enr.reply : ''
+    });
+  }
+  state.energyNotes = _enClean.slice(-20);
+}
 function save() {
   try { syncTitles(); } catch (e) {}
   try { WX.setStorageSync(SAVE_KEY, state); } catch (e) {}
@@ -6157,6 +6213,18 @@ function dailyRefresh() {
         state.daySnaps = pushSnap(state.daySnaps, { d: prevOpen, c: (_ysMark && _ysMark.c) || state.active || 'blue', n: (_ysMark && _ysMark.n) || 0 });
       }
     } catch (e) {}
+    // 情绪收纳（round 34）：次日翻新时给已到期的烦心事生成回信，弹一张「帽子里的回信」卡。
+    // reply 生成幂等（同 id 同句，写回前先查已有）；tipOnce('energy:'+id) 决定是否弹卡（幂等去重）。
+    if (Array.isArray(state.energyNotes)) {
+      for (var _enI = 0; _enI < state.energyNotes.length; _enI++) {
+        var _en = state.energyNotes[_enI];
+        if (!_en || _en.day > td || _en.reply) continue;
+        _en.reply = energyReplyFor(_en);
+        if (tipOnce('energy:' + _en.id)) {
+          pushMoment('帽子里的回信', _en.reply, state.active || 'blue', 'energy', { msg: _en.msg, lid: _en.id });
+        }
+      }
+    }
     checkMilestones();
     var tm = termFor(td);
     if (tm && tm.md) addTermStamp(tm.md);
@@ -6272,7 +6340,9 @@ var ui = {
   // 防止气泡 t 到 0 清空后同拍立刻重冒（会导致 bubble.t 被 drawHomeMoodBubble 重置永不清空）
   lastBubbleBeat: -1,
   // 生活流水册滚动量（round 27）：面板内拖动，不进存档
-  lifeBookScroll: 0
+  lifeBookScroll: 0,
+  // 情绪收纳滚动量（round 34）：面板内拖动，不进存档
+  energyScroll: 0
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -9040,6 +9110,48 @@ function drawLifeBookPanel(t) {
   drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
 }
 
+// ---------- 情绪收纳面板（round 34）：私密的旧收藏，不分享 ----------
+function openEnergyPanel() { closeOtherPanels(); ui.energyScroll = 0; ui.panel = 'energy'; }
+function drawEnergyPanel(t) {
+  var notes = Array.isArray(state.energyNotes) ? state.energyNotes : [];
+  var cardH = Math.min(470, Math.max(360, H - navH - 96));
+  var cardY = clamp(Math.round((H - cardH) / 2), 80, 108);
+  drawDim(0.36);
+  drawCardBox(24, cardY, 327, cardH);
+  drawOverlayTitle('帽子里的收纳', '你交给它的事，它都轻轻放着', cardY + 28);
+  var top = cardY + 64;
+  var viewH = cardH - 64 - 100;
+  var rowH = 78, contentH = notes.length ? notes.length * rowH : 0;
+  ui.energyScroll = clamp(ui.energyScroll || 0, 0, Math.max(0, contentH - viewH));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(24, top, 327, viewH); ctx.clip();
+  if (!notes.length) {
+    text('还没有交过心事给它', 187, top + viewH / 2 - 6, 11, C.ink2, 'center');
+    text('晚安卡里可以写一句给它', 187, top + viewH / 2 + 12, 9, C.ink2, 'center');
+  } else {
+    for (var i = 0; i < notes.length; i++) {
+      var en = notes[i];
+      var ry = top + i * rowH - ui.energyScroll;
+      if (ry + rowH < top - 2 || ry > top + viewH + 2) continue;
+      fillRR(40, ry, 287, rowH - 6, 12, '#FBF4E8', '#EFE3C6', 1);
+      text(dayLabel(en.d), 56, ry + 18, 9.5, '#8A6A3C', 'left', 'bold');
+      drawTextLines(en.msg, 56, ry + 34, 255, 10, C.ink, 13, 'left', 'bold');
+      if (en.reply) {
+        drawTextLines('它：' + en.reply, 56, ry + 58, 255, 9.5, C.ink2, 13, 'left');
+      } else {
+        text('它还抱着一会儿', 56, ry + 58, 9, '#B0A99A', 'left');
+      }
+    }
+  }
+  ctx.restore();
+  if (contentH > viewH) {
+    addHot(24, top, 327, viewH, function (x, y, sx, sy, moveY) {
+      if (moveY) ui.energyScroll = clamp(ui.energyScroll - moveY, 0, contentH - viewH);
+    });
+  }
+  drawOverlayClose(cardY + cardH - 18, function () { closeOtherPanels(); });
+}
+
 // ---------- 离开期见闻补录面板 ----------
 function drawMissedPanel(t) {
   var mm = state.pendingMissed;
@@ -9247,17 +9359,21 @@ function drawMilestonePanel(t) {
   drawMushroom(187, 218, 0.62, cap, t, wearOpts({ mood: 'happy' }));
   text(m.title, 187, 276, 15, C.ink, 'center', 'bold');
   text(fitText(m.line, 270, 11), 187, 300, 11, C.ink2, 'center');
-  drawButton(50, 330, 130, 38, (m.shareKind === 'missed' || m.shareKind === 'await') ? (m.shareKind === 'missed' ? '✦ 你错过的事' : '✦ 看小纸条') : '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
+  // 主按钮文案：私密类（missed/await/energy）各有专属文案；其余默认「✦ 晒给朋友」
+  var privKind = m.shareKind === 'missed' || m.shareKind === 'await' || m.shareKind === 'energy';
+  var privLabel = m.shareKind === 'missed' ? '✦ 你错过的事' : (m.shareKind === 'await' ? '✦ 看小纸条' : '收下，好啦');
+  drawButton(50, 330, 130, 38, privKind ? privLabel : '✦ 晒给朋友', C.pink, '#FFFFFF', 12, function () {
     var one = ui.milestone;
     closeOtherPanels();
     if (one) {
       if (one.shareKind === 'mates') openMatesPanel();
       else if (one.shareKind === 'missed') openMissedPanel();
       else if (one.shareKind === 'await') openAwaitNotePanel();
+      else if (one.shareKind === 'energy') { showToast('它都记下了，也都在'); }
       else doShare(one.shareKind, one.shareExtra);
     }
   });
-  drawButton(195, 330, 130, 38, (m.shareKind === 'missed' || m.shareKind === 'await') ? '等会儿看' : '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
+  drawButton(195, 330, 130, 38, privKind ? '等会儿看' : '收下啦', '#EFE4D6', C.ink, 12, function () { closeOtherPanels(); });
 }
 
 function drawCompatPanel(t) {
@@ -10066,8 +10182,17 @@ function drawNightPanel(t) {
   var cardY = clamp(Math.round((H - cardH) / 2), 110, 140);
   drawDim(0.36);
   drawCardBox(28, cardY, 319, cardH);
-  drawOverlayTitle('晚安卡', '睡前给朋友留一句晚安，明早收到早安回信', cardY + 28);  drawScene(54, cardY + 58, 267, 104, 'night', t);
+  drawOverlayTitle('晚安卡', '睡前给朋友留一句晚安，明早收到早安回信', cardY + 28);
+  // 情绪收纳（round 34）：副标题下数一下未回信的烦心事，只灰字轻提，不显示红点不催促
+  var enPending = 0;
+  if (Array.isArray(state.energyNotes)) {
+    for (var ep = 0; ep < state.energyNotes.length; ep++) if (state.energyNotes[ep] && !state.energyNotes[ep].reply) enPending++;
+  }
+  if (enPending > 0) text('帽子里还有 ' + enPending + ' 件你交过来的事', 187, cardY + 46, 9, C.ink2, 'center');
+  drawScene(54, cardY + 58, 267, 104, 'night', t);
   drawMushroom(187, cardY + 124, 0.44, capById(state.active || 'blue'), t, { mood: 'sleepy', prop: 'blanket' });
+  // 场景区右上角「旧收藏」入口（与左上角标对称，不挡晚安卡主流程）
+  drawButton(229, cardY + 64, 92, 18, '旧收藏', '#FFF6E8', '#8A6A3C', 8.5, function () { openEnergyPanel(); });
   fillRR(48, cardY + 174, 279, 46, 14, '#F3F0FA', '#DDD7EE', 1);
   drawTextLines(ui.nightMsg || NIGHT_LINES[0], 187, cardY + 197, 255, 10.5, '#5E567F', 14, 'center');
   drawButton(44, cardY + 232, 138, 30, '换一句话', '#EFE4D6', C.ink, 10.5, function () {
@@ -10080,7 +10205,11 @@ function drawNightPanel(t) {
       ui.nightMsg = cleanText(text, 40);
     }, ui.nightMsg);
   });
-  drawButton(44, cardY + 272, 287, 34, '✦ 寄出晚安卡', C.pink, '#FFFFFF', 12.5, function () { sendNightCard(); });
+  // 寄出晚安卡 + 把烦心事交给它：两枚按钮，左社交 / 右私密（情绪收纳）
+  drawButton(44, cardY + 272, 170, 34, '✦ 寄出晚安卡', C.pink, '#FFFFFF', 12.5, function () { sendNightCard(); });
+  drawButton(224, cardY + 272, 107, 34, '烦心事交给它', '#EAF1E5', '#597A5C', 10.5, function () {
+    askText('情绪收纳', '把烦心事写给它，明早收到一句软话', function (text) { stashEnergyNote(text); });
+  });
   drawOverlayClose(cardY + 314, function () { closeOtherPanels(); });
 }
 
@@ -11158,6 +11287,7 @@ function drawPanels(t) {
   else if (ui.panel === 'weatherBook') drawWeatherBookPanel(t);
   else if (ui.panel === 'lastYear') drawLastYearPanel(t);
   else if (ui.panel === 'lifeBook') drawLifeBookPanel(t);
+  else if (ui.panel === 'energy') drawEnergyPanel(t);
   else closeOtherPanels();
 }
 
