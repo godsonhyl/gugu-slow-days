@@ -6,7 +6,10 @@
     touch: { start: [], move: [], end: [] },
     shareHandler: null,
     timelineHandler: null,
-    show: []
+    show: [],
+    pendingShare: null,
+    shareRequest: null,
+    lastTouch: { x: 0, y: 0 }
   };
 
   // requestAnimationFrame 兜底（部分小程序基础库未提供全局实现）
@@ -87,9 +90,11 @@
   patch('onShareAppMessage', function (fn) { bridge.shareHandler = fn; });
   patch('onShareTimeline', function (fn) { bridge.timelineHandler = fn; });
   patch('onShow', function (fn) { bridge.show.push(fn); });
-  patch('shareAppMessage', function () {
-    try { wx.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
-  });
+  function requestShare(opts) {
+    bridge.pendingShare = opts || null;
+    try { if (bridge.shareRequest) bridge.shareRequest(bridge.pendingShare); } catch (e) {}
+  }
+  patch('shareAppMessage', function (opts) { requestShare(opts); });
   if (!wx.setUserCloudStorage) patch('setUserCloudStorage', function () {});
   if (!wx.getOpenDataContext) patch('getOpenDataContext', function () { return null; });
 
@@ -106,10 +111,17 @@
       try { list[i](e); } catch (err) {}
     }
   };
-  bridge.share = function () {
+  bridge.clearShare = function () { bridge.pendingShare = null; };
+  bridge.share = function (fromButton) {
     var res = null;
-    try { res = bridge.shareHandler ? bridge.shareHandler() : null; }
-    catch (e) { res = null; }
+    // 页内 <button open-type="share"> 触发时，优先使用玩家刚点那一项的分享卡内容
+    if (fromButton && bridge.pendingShare) {
+      res = bridge.pendingShare;
+      bridge.pendingShare = null;
+    } else {
+      try { res = bridge.shareHandler ? bridge.shareHandler() : null; }
+      catch (e) { res = null; }
+    }
     res = res || { title: '小菇的慢日子' };
     // 小程序 onShareAppMessage 需要 path，而不能只返回小游戏的 query
     var out = { title: res.title || '小菇的慢日子' };
@@ -162,14 +174,20 @@
       return null;
     };
     if (native.env) o.env = native.env;
-    o.onTouchStart = function (fn) { bridge.touch.start.push(fn); };
+    o.onTouchStart = function (fn) {
+      bridge.touch.start.push(function (e) {
+        var t = e && e.touches && e.touches[0];
+        if (t && typeof t.clientX === 'number') {
+          bridge.lastTouch = { x: t.clientX, y: t.clientY };
+        }
+        return fn(e);
+      });
+    };
     o.onTouchMove = function (fn) { bridge.touch.move.push(fn); };
     o.onTouchEnd = function (fn) { bridge.touch.end.push(fn); };
     o.onShareAppMessage = function (fn) { bridge.shareHandler = fn; };
     o.onShareTimeline = function (fn) { bridge.timelineHandler = fn; };
-    o.shareAppMessage = function () {
-      try { native.showToast({ title: '点右上角转发给朋友', icon: 'none' }); } catch (e) {}
-    };
+    o.shareAppMessage = function (opts) { requestShare(opts); };
     o.onShow = function (fn) { bridge.show.push(fn); };
     if (!o.getSystemInfoSync) o.getSystemInfoSync = function () {
       return { pixelRatio: 2, windowWidth: 375, windowHeight: 667, safeArea: { top: 20, bottom: 667, left: 0, right: 375 } };
