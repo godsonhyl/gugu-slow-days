@@ -9,7 +9,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -353,7 +354,11 @@ function boot(opts) {
 // ---------- 12. ES5 ----------
 {
   // es5 audit 脚本由 runall 调；这里只确认源码无 let/const/=>/模板字符串出现在新代码区
-  const seg = srcText.slice(srcText.indexOf('var ENCOUNTERS ='), srcText.indexOf('function drawHomeEncounter(') + 4000);
+  // 拆分后 ENCOUNTERS 表在 src/data.js，drawHomeEncounter 函数在 game.js；段由两块拼成。
+  var dSeg = _dataJs.slice(_dataJs.indexOf('var ENCOUNTERS ='), _dataJs.indexOf('var ZEN_BG'));
+  var gjSeg = src.slice(src.indexOf('function drawHomeEncounter('), src.indexOf('function buddyTogetherMode('));
+  const seg = dSeg + '\n' + gjSeg;
+  assert(seg.length > 400, 'T12 new code segment located');
   assert(seg.indexOf('let ') < 0 && seg.indexOf('const ') < 0, 'T12 no let/const in new code');
   assert(seg.indexOf('=>') < 0, 'T12 no arrow in new code');
 }

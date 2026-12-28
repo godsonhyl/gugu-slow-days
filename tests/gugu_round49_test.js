@@ -12,7 +12,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -375,7 +376,8 @@ function boot(opts) {
   assert(seg.indexOf('let ') < 0 && seg.indexOf('const ') < 0 && seg.indexOf('=>') < 0 && seg.indexOf('`') < 0, 'T15 no ES5 violations in DREAM region');
   const seg2 = srcText.slice(srcText.indexOf('function dreamBubbleDue'), srcText.indexOf('function dreamBubbleDue') + 400);
   assert(seg2.indexOf('let ') < 0 && seg2.indexOf('const ') < 0 && seg2.indexOf('=>') < 0, 'T15 dreamBubbleDue ES5 clean');
-  const seg3 = srcText.slice(srcText.indexOf('function drawHomeDreamBubble'), srcText.indexOf('function newId'));
+  const seg3 = srcText.slice(srcText.indexOf('function drawHomeDreamBubble'), srcText.indexOf('function bumpStat'));
+  assert(seg3.length > 200, 'T15 drawHomeDreamBubble segment located');
   assert(seg3.indexOf('let ') < 0 && seg3.indexOf('const ') < 0 && seg3.indexOf('=>') < 0 && seg3.indexOf('`') < 0, 'T15 drawHomeDreamBubble ES5 clean');
   const seg4 = srcText.slice(srcText.indexOf('串门叼小礼（round 49）'), srcText.indexOf('if (state.visits.length > 20)'));
   assert(seg4.indexOf('let ') < 0 && seg4.indexOf('const ') < 0 && seg4.indexOf('=>') < 0, 'T15 receiveVisit gift block ES5 clean');

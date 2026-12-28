@@ -8,7 +8,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -429,12 +430,14 @@ function setOwned(g, ids) {
   var seg = srcText.slice(iSheet, iRec);
   var labelCount = (seg.match(/\{ label:/g) || []).length;
   assert(labelCount === 40, 'T10 share sheet 40 opts, got ' + labelCount);
-  // ES5：新段无 let/const/arrow/模板串
-  var seg1 = srcText.slice(srcText.indexOf('var BUDDY_TOGETHER = ['), srcText.indexOf('function drawHomeBuddies') + 10);
+  // ES5：新段无 let/const/arrow/模板串（拆分后 BUDDY_TOGETHER 在 data.js，buddies 函数在 game.js）
+  var seg1 = _dataJs.slice(_dataJs.indexOf('var BUDDY_TOGETHER = ['), _dataJs.indexOf('// 多轮碎聊（round 52）'))
+    + '\n' + src.slice(src.indexOf('function buddyTogetherMode('), src.indexOf('function drawHomeBuddies'));
+  assert(seg1.length > 400, 'T10 buddies block located');
   assert(!/\b(let|const)\s/.test(seg1), 'T10 no let/const in buddies block');
   assert(seg1.indexOf('=>') < 0, 'T10 no arrow in buddies block');
   assert(seg1.indexOf('`') < 0, 'T10 no template literal in buddies block');
-  var seg2 = srcText.slice(srcText.indexOf('var NAP_LINES'), srcText.indexOf('var NAP_LINES') + 400);
+  var seg2 = _dataJs.slice(_dataJs.indexOf('var NAP_LINES'), _dataJs.indexOf('var NAP_LINES') + 400);
   assert(!/\b(let|const)\s/.test(seg2), 'T10 no let/const in nap block');
 }
 

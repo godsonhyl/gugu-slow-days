@@ -5,7 +5,8 @@ const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
-const srcText = src;
+const _dataJs = fs.readFileSync(path.join(ROOT, "src", "data.js"), "utf8");
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx() {
   const noop = function () {};
@@ -223,9 +224,11 @@ function setOwned(g, ids) {
 
 // ---------- 8. ES5 合规 ----------
 {
-  var iWear = srcText.indexOf('var DECO_WEAR_LINES');
-  var iFam = srcText.indexOf('var DECO_FAMILIAR_LINES');
-  var seg = srcText.slice(iWear, iFam + 1200);
+  // 拆分后两条表在 src/data.js（game.js 绑定的 "var DECO_WEAR_LINES = _data..." 行会先命中 indexOf）
+  var iWear = _dataJs.indexOf('var DECO_WEAR_LINES');
+  var iFam = _dataJs.indexOf('var DECO_FAMILIAR_LINES');
+  var seg = _dataJs.slice(iWear, iFam + 1200);
+  assert(iWear > 0 && iFam > iWear, 'T8 new tables located');
   assert(!/\b(let|const)\s/.test(seg), 'T8 no let/const in new tables');
   assert(seg.indexOf('=>') < 0, 'T8 no arrow fns');
   assert(seg.indexOf('`') < 0, 'T8 no template literals');

@@ -17,19 +17,25 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-var _cache = Object.create(null);
-
-function makeRequire(rootDir) {
+// 每个 require 实例一份模块缓存（按沙箱隔离）：拆分后 src/util.js 的函数闭包会读到
+// 其所在 context 的 Date 等全局；一次套件里多次 boot 各有自己的假时钟，不能共享缓存。
+function makeRequire(rootDir, sandbox) {
+  var cache = Object.create(null);
   function req(rel) {
     var full = path.resolve(rootDir, rel);
     if (!/\.js$/.test(full)) throw new Error('loader: only .js supported: ' + rel);
-    if (_cache[full]) return _cache[full].exports;
+    if (cache[full]) return cache[full].exports;
     var src = fs.readFileSync(full, 'utf8');
     var mod = { exports: {} };
-    _cache[full] = mod;
+    cache[full] = mod;
     var wrap = '(function (exports, require, module, __filename) {\n' + src + '\n})';
-    var fn = vm.runInThisContext(wrap, { filename: full });
-    fn(mod.exports, makeRequire(rootDir), mod, full);
+    // 关键：若调用方是 vm 沙箱（injectRequire 传了 sandbox 且此时已被 vm 上下文化），
+    // 模块必须跑在同一个 context 里 —— 否则 src/util.js 的 todayKey() 等会读宿主真实 Date，
+    // 而不是沙箱里的假 Date（round42/48/54 等假时钟套件）。
+    var fn = (sandbox && vm.isContext(sandbox))
+      ? vm.runInContext(wrap, sandbox, { filename: full })
+      : vm.runInThisContext(wrap, { filename: full });
+    fn(mod.exports, req, mod, full);
     return mod.exports;
   }
   return req;
@@ -38,7 +44,7 @@ function makeRequire(rootDir) {
 // 往沙箱注入 require（runInNewContext 套件）。
 function injectRequire(sandbox, rootDir) {
   if (!sandbox || typeof sandbox !== 'object') return;
-  sandbox.require = makeRequire(rootDir);
+  sandbox.require = makeRequire(rootDir, sandbox);
   sandbox.module = sandbox.module || { exports: {} };
   sandbox.exports = sandbox.module.exports;
   // __filename 指向 game.js，让 game.js 内部 require 的相对路径以仓库根为基准

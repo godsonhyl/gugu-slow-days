@@ -76,6 +76,15 @@ var CAP_GROWTH_MARKS = _data.CAP_GROWTH_MARKS, CAP_SEASON_FLECK = _data.CAP_SEAS
 var FOLLOWUP_PREFIX_LINES = _data.FOLLOWUP_PREFIX_LINES;
 var _data;  // 释放引用（仅初始化用）
 
+// ---------- 纯工具函数（从 src/util.js 引入，详见 src/util.js）----------
+// 这 16 个函数零依赖（只用 Math/Date/String/encodeURIComponent），不引用 ctx/state/WX/数据表。
+var _util = require('./src/util.js');
+var pad2 = _util.pad2, cleanText = _util.cleanText, enc = _util.enc, todayKey = _util.todayKey;
+var weekKey = _util.weekKey, addDays = _util.addDays, nextDay = _util.nextDay, dayDiff = _util.dayDiff;
+var monthKey = _util.monthKey, weekName = _util.weekName, hashStr = _util.hashStr, randBy = _util.randBy;
+var clamp = _util.clamp, qVal = _util.qVal, newId = _util.newId, dayLabel = _util.dayLabel;
+var _util;  // 释放引用（仅初始化用）
+
 function todaySnack(td, si) {
   return TODAY_SNACKS[hashStr('snack|' + String(td || '') + '|' + Math.floor((si || 0) / 2)) % TODAY_SNACKS.length];
 }
@@ -1069,48 +1078,6 @@ function visitPayload(capId, msg, day) {
   return { cap: who, msg: text, d: d };
 }
 
-// ---------- 工具 ----------
-function pad2(n) { return n < 10 ? '0' + n : '' + n; }
-// 清理用户输入：去掉截断产生的孤立代理项（避免 encodeURIComponent 抛错）并压缩空白
-function cleanText(str, max) {
-  var s = String(str == null ? '' : str);
-  s = s.replace(/([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g, function (m, pair) { return pair || ''; });
-  s = s.replace(/\s+/g, ' ').trim();
-  if (!max) return s;
-  s = s.slice(0, max);
-  if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1);
-  return s;
-}
-function enc(str) {
-  try { return encodeURIComponent(String(str)); }
-  catch (e) { return encodeURIComponent(String(str).replace(/[\uD800-\uDFFF]/g, '')); }
-}
-function todayKey(d) {
-  d = d || new Date();
-  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
-}
-// 自然周（周一起算）的日期键，用于每周协力目标
-function weekKey(d) {
-  d = d || new Date();
-  var day = d.getDay();
-  var diff = day === 0 ? -6 : 1 - day;
-  var m = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
-  return todayKey(m);
-}
-// 日期加减（按本地日期）
-function addDays(dayKey, n) {
-  var p = String(dayKey || todayKey()).split('-');
-  var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10) + n);
-  return todayKey(d);
-}
-function nextDay(dayKey) { return addDays(dayKey || todayKey(), 1); }
-function dayDiff(fromKey, toKey) {
-  try {
-    var a = new Date(String(fromKey) + 'T00:00:00').getTime();
-    var b = new Date(String(toKey) + 'T00:00:00').getTime();
-    return Math.max(0, Math.round((b - a) / 86400000));
-  } catch (e) { return 0; }
-}
 // 那年今日（round 28）快照流：每天翻新时把上一个打开日落一枚极小快照 {d,c,n}。
 // pushSnap：非数组兜底、按 d 去重、升序、超 366 条丢最旧，返回新数组。
 function pushSnap(list, row) {
@@ -1125,30 +1092,10 @@ function pushSnap(list, row) {
   if (keep.length > 366) keep = keep.slice(keep.length - 366);
   return keep;
 }
-function monthKey(d) {
-  d = d || new Date();
-  return d.getFullYear() + '-' + pad2(d.getMonth() + 1);
-}
-function weekName(d) {
-  var a = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  return a[d.getDay()];
-}
 function slotIndex(hour) {
   var idx = 0;
   for (var i = 0; i < SLOTS.length; i++) if (hour >= SLOTS[i].h) idx = i;
   return idx;
-}
-function hashStr(s) {
-  var h = 2166136261;
-  for (var i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0);
-}
-function randBy(seed) {
-  var x = Math.sin(seed * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
 }
 function lifeEvent(seed) { return LIFE_EVENTS[seed % LIFE_EVENTS.length]; }
 // 今日日记：按 SLOTS 时段逐条生成它今天慢慢过完的小事，已发生的按当前小时解锁
@@ -1427,13 +1374,6 @@ function growthComparePairs(td) {
   }
   pairs.sort(function (p, q) { return q.gap - p.gap; });
   return pairs.slice(0, 3);
-}
-// 日期标签：12月24日 · 周四
-function dayLabel(dayKey) {
-  var p = String(dayKey || todayKey()).split('-');
-  var m = parseInt(p[1], 10) || 1, d = parseInt(p[2], 10) || 1;
-  var dt = new Date(parseInt(p[0], 10) || 2000, m - 1, d);
-  return m + '月' + d + '日 · ' + weekName(dt);
 }
 // ---------- 待机行为树 + 情绪状态机 ----------
 function idleActByKey(k) {
@@ -4093,9 +4033,6 @@ function drawHomeDreamBubble(t, si, mx, my, ms) {
   ctx.restore();
   // 无热点：睡着了叫不醒——纯观赏彩蛋，不注册 addHot、不与 petHot 抢命中
 }
-function newId(prefix) {
-  return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
-}
 function bumpStat(key) {
   var td = todayKey();
   if (!state.dailyStats || typeof state.dailyStats !== 'object') state.dailyStats = {};
@@ -4243,11 +4180,6 @@ function isValidCap(id) {
   for (var i = 0; i < CAPS.length; i++) if (CAPS[i].id === id) return true;
   return false;
 }
-function qVal(q, key) {
-  if (!q || q[key] === undefined || q[key] === null) return '';
-  var v = String(q[key]);
-  try { return decodeURIComponent(v); } catch (e) { return v; }
-}
 var milestoneQueue = [];
 function checkMilestones() {
   if (!state.tips || typeof state.tips !== 'object') state.tips = {};
@@ -4288,7 +4220,6 @@ function checkMilestones() {
     });
   }
 }
-function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 function capById(id) {
   for (var i = 0; i < CAPS.length; i++) if (CAPS[i].id === id) return CAPS[i];
   return CAPS[0];

@@ -4,7 +4,7 @@ const vm = require('vm');
 const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
-const srcText = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+const srcText = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8') + "\n" + fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
 
 function makeCtx(counters) {
   const noop = function () {};
