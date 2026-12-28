@@ -5091,6 +5091,20 @@ try {
 }
 if (!Array.isArray(state.owned)) state.owned = [];
 if (!Array.isArray(state.notes)) state.notes = [];
+else {
+  // 多轮碎聊（round 52）：note.thread 追问数组归一化。旧 note 无 thread 视作空（逐字节兼容）；
+  // 非数组清空；逐项滤掉非对象/缺 q 的项；超 2 项留最后 2 项。a 可为空字符串（还没回）。
+  for (var _ntI = 0; _ntI < state.notes.length; _ntI++) {
+    var _nt = state.notes[_ntI];
+    if (!_nt || typeof _nt !== 'object') continue;
+    if (_nt.thread) {
+      if (!Array.isArray(_nt.thread)) _nt.thread = [];
+      else {
+        _nt.thread = _nt.thread.filter(function (t) { return t && typeof t.q === 'string'; }).slice(-2);
+      }
+    }
+  }
+}
 if (!Array.isArray(state.photos)) state.photos = [];
 if (!Array.isArray(state.props)) state.props = [];
 if (!Array.isArray(state.claimedGifts)) state.claimedGifts = [];
@@ -7141,7 +7155,12 @@ var ui = {
   timelineScroll: 0,
   timelineCompare: false,
   // 夜梦泡（round 49）：夜时段主菇小睡时头顶的云朵形梦泡，纯运行态不进存档；6.5 秒生命。
-  dreamBubble: null
+  dreamBubble: null,
+  // 多轮碎聊（round 52）：追问面板 + 2 秒延迟回写运行态。followUpNoteId/followUpMsg 是
+  // 面板字段；pendingFollowUp = {noteId, idx, t} 由 frame 衰减块独占管理到 0 触发回写。
+  followUpNoteId: '',
+  followUpMsg: '',
+  pendingFollowUp: null
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -9557,6 +9576,63 @@ function capReplyPrefix(msg) {
   var seed = hashStr('reply|' + todayKey() + '|' + (msg || ''));
   return pool[seed % pool.length];
 }
+// 多轮碎聊（round 52）：追问口吻前缀池 ≥4 句，与 capReplyPrefix 叠加使用。
+// 回信四分支（吃/雨/累/晚安）保持原句不动，只有兜底句换追问口吻。
+var FOLLOWUP_PREFIX_LINES = [
+  '接着说呀，',
+  '嗯嗯，',
+  '那个呀，',
+  '我想想，'
+];
+// 追问本地确定性回信（round 52）：与 replyFor 同款四关键词分支 + 兜底组装。
+//   - 关键词分支沿用 replyFor 的原句（逐字节复用），只换 capReplyPrefix(q) 取值；
+//   - 兜底 = capReplyPrefix(q) + FOLLOWUP_PREFIX_LINES[seed%len] + REPLY_POOL[seed%len]。
+//   - seed 混入 note.text：同一天同一张便签的追问更连贯（不同便签不撞句）。
+// 不碰 replyFor 既有四分支/REPLY_POOL/capReplyPrefix/replyContextLine —— 本函数独立。
+function followUpReplyFor(note, q) {
+  q = q || '';
+  var seed = hashStr((note && note.text) + '|' + q + '|' + todayKey());
+  var base = '';
+  if (q.indexOf('吃') >= 0 || q.indexOf('饼干') >= 0) base = '分我一小口好不好？我会慢慢嚼，不急。';
+  else if (q.indexOf('雨') >= 0 || q.indexOf('天') >= 0) base = '我把小伞放在门边了，晴天雨天都等你。';
+  else if (q.indexOf('累') >= 0 || q.indexOf('抱') >= 0) base = '那就靠一会儿吧，我不说话，陪着你就好。';
+  else if (q.indexOf('晚安') >= 0) base = '晚安呀，我把星星叠好放在你枕边了。';
+  else return capReplyPrefix(q) + FOLLOWUP_PREFIX_LINES[seed % FOLLOWUP_PREFIX_LINES.length] + REPLY_POOL[seed % REPLY_POOL.length];
+  return capReplyPrefix(q) + base;
+}
+// 便签 by id 查找（round 52 followUp 面板/回写共用）
+function noteById(id) {
+  if (!Array.isArray(state.notes)) return null;
+  for (var i = 0; i < state.notes.length; i++) {
+    if (state.notes[i] && state.notes[i].id === id) return state.notes[i];
+  }
+  return null;
+}
+// 追问（round 52）：点某张已回信的便签 ↦ 开追问面板 → followUpNote(noteId, q)。
+// 低打扰：不自动追问、不弹层红点；每张便签最多 2 轮追问（防无限对话）；
+// 不另扣 noteLimit —— 追问是已有便签的延续，不 bumpStat('notes')。
+function followUpNote(noteId, q) {
+  var note = noteById(noteId);
+  if (!note || !note.reply) { showToast('先等它回完再追问吧'); return; }
+  if (!Array.isArray(note.thread)) note.thread = [];
+  if (note.thread.length >= 2) { showToast('这张便签聊够啦，写张新的吧'); return; }
+  q = cleanText(q, 40);
+  if (!q) { showToast('写一句想追问的呀'); return; }
+  note.thread.push({ q: q, a: '' });
+  save();
+  ui.pendingFollowUp = { noteId: note.id, idx: note.thread.length - 1, t: 2.0 };
+  playSfx('letter');
+  buzz('light');
+  closeOtherPanels();
+  showToast('追问贴好啦，它等会儿接着说');
+}
+// 追问面板（round 52）：照 drawCapsuleComposePanel 骨架，tap 便签卡片进入。
+function openFollowUpCompose(noteId) {
+  closeOtherPanels();
+  ui.followUpNoteId = noteId || '';
+  ui.followUpMsg = '';
+  ui.panel = 'followUp';
+}
 function noteLimit() {
   // 每天固定 3 张，当天看过一次激励视频则 +1（adNoteUsed 每日重置，不随历史累计）
   return 3 + ((state.adNoteUsed || 0) >= 1 ? 1 : 0);
@@ -9605,7 +9681,8 @@ function drawNotes(t) {
     var ny = listY - ui.notesScroll;
     for (var j = 0; j < state.notes.length; j++) {
       var n = state.notes[j];
-      var noteH = 118;
+      // 多轮碎聊（round 52）：有追问时卡片加高 22px/项（最多 +44）；旧 note 无 thread 逐字节兼容。
+      var noteH = 118 + (Array.isArray(n.thread) ? Math.min(2, n.thread.length) * 22 : 0);
       if (ny > listY + listH || ny + noteH < listY - 20) { ny += noteH + 12; continue; }
       var tilt = (j % 2 === 0 ? -0.012 : 0.012);
       ctx.save();
@@ -9625,11 +9702,33 @@ function drawNotes(t) {
       } else {
         text('它还没看到这张纸条……', -142, -noteH / 2 + 94, 10.5, '#BAA793');
       }
+      // 多轮碎聊（round 52）：reply 行下方按序画追问对话；还没收追问回信的显示「它还在想……」。
+      // 已回信的便签整卡可点 → openFollowUpCompose（低打扰：不自动追问，点了才聊）。
+      if (Array.isArray(n.thread)) {
+        for (var fi = 0; fi < n.thread.length; fi++) {
+          var fe = n.thread[fi];
+          var fy = -noteH / 2 + 94 + 22 * (fi + 1);
+          text('我：' + fitText(fe.q, 262, 10), -142, fy, 10, C.ink, 'left');
+          text(fe.a ? (n.to + '：' + fitText(fe.a, 262, 10)) : (n.to + ' 还在想……'), -142, fy + 11, 10, '#8A745F', 'left');
+        }
+      }
+      if (n.reply) {
+        // 追问热点在旋转坐标里注册不便，改在 restore 后用屏幕坐标注册（同卡片视觉矩形）
+        (function (_nId, _ny, _nh) {
+          addHot(27, _ny, 320, _nh - 12, function () { openFollowUpCompose(_nId); });
+        })(n.id, ny, noteH);
+      }
       ctx.restore();
       ny += noteH + 12;
     }
     ctx.restore();
-    var maxScroll = Math.max(0, state.notes.length * 130 - listH);
+    // 追问对话卡更高，按每张实际高度累计滚动上限（旧坑：固定 130 会在有 thread 时滚动不到底）
+    var notesTotalH = 0;
+    for (var nh2 = 0; nh2 < state.notes.length; nh2++) {
+      var nn = state.notes[nh2];
+      notesTotalH += 118 + (Array.isArray(nn.thread) ? Math.min(2, nn.thread.length) * 22 : 0) + 12;
+    }
+    var maxScroll = Math.max(0, notesTotalH - 12 - listH);
     addHot(16, listY, 343, listH, function (x, y, sx, sy, moveY) {
       if (moveY) ui.notesScroll = clamp(ui.notesScroll - moveY, 0, maxScroll);
     });
@@ -11085,6 +11184,35 @@ function drawVisitComposePanel(t) {
   });
   drawButton(44, 406, 287, 36, '✦ 出发串门', C.pink, '#FFFFFF', 13, function () { sendVisit(); });
   drawOverlayClose(474, function () { closeOtherPanels(); });
+}
+
+// 多轮碎聊（round 52）：追问面板 —— 从便签墙 tap 一张已回信的便签进入。
+// 照 drawCapsuleComposePanel 骨架：卡片 + 标题 + 原便签预览 + 追问输入 + 寄出 + 关闭。
+function drawFollowUpPanel(t) {
+  var note = noteById(ui.followUpNoteId);
+  if (!note || !note.reply) { closeOtherPanels(); return; }
+  var cardH = 340;
+  var cardY = clamp(Math.round((H - cardH) / 2), 90, 132);
+  drawDim(0.36);
+  drawCardBox(28, cardY, 319, cardH);
+  drawOverlayTitle('追问小菇', '轻轻再问一句，它慢慢接着说', cardY + 28);
+  drawMushroom(187, cardY + 88, 0.36, capById(state.active || 'blue'), t, wearOpts({ mood: 'happy', prop: 'note' }));
+  // 原便签预览 + 已有回信
+  fillRR(48, cardY + 116, 279, 74, 14, '#FFF9E7', '#EFE3C6', 1);
+  drawTextLines(note.text, 62, cardY + 138, 255, 10.5, C.ink, 14, 'left', 'bold');
+  text(fitText(note.to + '：' + note.reply, 260, 10), 62, cardY + 172, 10, '#8A745F', 'left');
+  // 已追问轮次提示（低打扰，只灰字）
+  var turns = Array.isArray(note.thread) ? note.thread.length : 0;
+  text(turns >= 2 ? '这张便签聊够啦（最多两轮）' : ('还能追问 ' + (2 - turns) + ' 句'), 187, cardY + 202, 9, C.ink2, 'center');
+  // 追问输入：自己写一句（askText 套路）；直接给一发即弃按钮
+  drawButton(44, cardY + 216, 138, 30, '自己写一句', '#EFE4D6', C.ink, 10.5, function () {
+    askText('追问小菇', '再问一句轻轻的话', function (text) {
+      ui.followUpMsg = cleanText(text, 40);
+    }, ui.followUpMsg);
+  });
+  drawButton(44, cardY + 254, 138, 32, '✦ 追问寄出', C.pink, '#FFFFFF', 11.5, function () { followUpNote(note.id, ui.followUpMsg); });
+  drawButton(194, cardY + 254, 137, 32, '先不问啦', '#EFE4D6', C.ink, 11, function () { closeOtherPanels(); });
+  drawOverlayClose(cardY + cardH - 24, function () { closeOtherPanels(); });
 }
 
 function drawExchangePanel(t) {
@@ -12905,6 +13033,7 @@ function drawPanels(t) {
   else if (ui.panel === 'timeline') drawTimelinePanel(t);
   else if (ui.panel === 'energy') drawEnergyPanel(t);
   else if (ui.panel === 'zen') drawZenPanel(t);
+  else if (ui.panel === 'followUp') drawFollowUpPanel(t);
   else closeOtherPanels();
 }
 
@@ -13045,6 +13174,31 @@ function frame() {
         }
       }
       ui.pendingReplyId = '';
+    }
+  }
+  // 多轮碎聊（round 52）：追问 2 秒延迟回写 —— 独立块（不并进 pendingReply），到 0 触发。
+  // AI 关闭：同步 followUpReplyFor 写回 entry.a + save/burst/pushMoment（tipOnce 去重）。
+  // AI 开启：askAI('note', q, cb) 异步取回，失败/超时 cb(null) 回落本地；entry.a 写回后清 pendingFollowUp。
+  if (ui.pendingFollowUp) {
+    ui.pendingFollowUp.t -= dt;
+    if (ui.pendingFollowUp.t <= 0) {
+      var _fu = ui.pendingFollowUp;
+      ui.pendingFollowUp = null;
+      var _fuNote = noteById(_fu.noteId);
+      if (_fuNote && Array.isArray(_fuNote.thread) && _fuNote.thread[_fu.idx]) {
+        var _fuEntry = _fuNote.thread[_fu.idx];
+        var _fuAiOn = !!AI_API_BASE && !!WX.request;
+        var _fuFinish = function (ai) {
+          _fuEntry.a = ai || followUpReplyFor(_fuNote, _fuEntry.q);
+          save();
+          burst(187, H - navH - 140, '#E8B75B', 8);
+          if (tipOnce('followupShare:' + _fuNote.id + '|' + _fu.idx)) {
+            pushMoment('小菇接着说', '「' + _fuEntry.a + '」', state.active || 'blue', 'note', {});
+          }
+        };
+        if (!_fuAiOn) _fuFinish(null);
+        else askAI('note', _fuEntry.q, _fuFinish);
+      }
     }
   }
   // 触发式分享提示：里程碑 / 节气 / 纪念日等排队弹出一张小卡片
