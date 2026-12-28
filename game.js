@@ -668,6 +668,93 @@ var TERM_COMPANY_LINES = {
   ]
 };
 
+// 节日加深（round 51）：节日专属台词条，按 md 映射 2 句 ≤18 字。
+// 节气日走 TERM_COMPANY_LINES 通用句，节日日偶数拍优先用这里。
+// 同天同拍确定性：hashStr('holiday|'+today+'|'+floor(beat/2)) % len。
+var HOLIDAY_LINES = {
+  '01-01': ['新年的第一缕阳光，慢慢收下', '把去年的好心情叠好，收进帽子里'],
+  '12-25': ['袜子里藏着今天的好心情', '铃铛轻轻响，是慢慢的节日'],
+  '12-31': ['最后一夜，也要慢慢过', '把这一年的日子，轻轻合上']
+};
+// 节日大场面装饰（round 51）：按 md 映射一件「大场面小装饰」纯绘制函数（在场景 clip 内画）。
+// 本轮示范三个：元旦鞭炮+小旗 / 圣诞小树+彩球 / 跨年夜烟花。其余节日/节气走 termFor 粒子层不重复装饰。
+// 无状态、无随机（烟花/鞭炮全 sin(t) 派生）；只大场景画（w>=200，与 fx 粒子层同门）。
+var HOLIDAY_DECOR = {
+  '01-01': {
+    draw: function (x, y, w, h, t) {
+      // 一串小鞭炮挂在场景右上 + 一个「新年快乐」小旗在左上
+      var cx = x + w - 64, cy = y + 30;
+      ctx.strokeStyle = '#C95A4A'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 28); ctx.stroke();
+      for (var k = 0; k < 5; k++) {
+        var ek = cx - 4 + (k % 2 ? 6 : -6);
+        var ey = cy + 6 + k * 5 + Math.sin(t * 3 + k) * 1.2;
+        ctx.fillStyle = '#E8503E';
+        ctx.beginPath(); ctx.rect(ek - 2, ey, 4, 7); ctx.fill();
+        ctx.strokeStyle = '#F5C9A0'; ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(ek, ey + 7); ctx.lineTo(ek + (k % 2 ? 2 : -2), ey + 11); ctx.stroke();
+      }
+      // 小旗
+      var fx = x + 30, fy = y + 26;
+      ctx.strokeStyle = '#8A6A3C'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(fx, fy - 6); ctx.lineTo(fx, fy + 22); ctx.stroke();
+      ctx.fillStyle = '#F8E9E1';
+      ctx.beginPath(); ctx.moveTo(fx, fy - 6); ctx.lineTo(fx + 34, fy - 2); ctx.lineTo(fx, fy + 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#B06D5F'; ctx.font = 'bold 7px ' + FONT;
+      ctx.fillText('新年快乐', fx + 3, fy, 34);
+    }
+  },
+  '12-25': {
+    draw: function (x, y, w, h, t) {
+      // 小圣诞树在场景右下 + 几个彩球 sin(t) 闪
+      var tx = x + w - 70, ty = y + h - 40;
+      ctx.fillStyle = '#5C7A4A';
+      ctx.beginPath(); ctx.moveTo(tx, ty - 44); ctx.lineTo(tx - 22, ty); ctx.lineTo(tx + 22, ty); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(tx, ty - 56); ctx.lineTo(tx - 16, ty - 18); ctx.lineTo(tx + 16, ty - 18); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(tx, ty - 66); ctx.lineTo(tx - 11, ty - 34); ctx.lineTo(tx + 11, ty - 34); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#8A6A3C';
+      ctx.fillRect(tx - 4, ty, 8, 8);
+      // 彩球
+      var cols = ['#E8503E', '#F5D98B', '#9DC99B', '#B98AC9'];
+      for (var b = 0; b < 4; b++) {
+        var bx = tx - 12 + b * 8 + Math.sin(t * 1.6 + b) * 1.5;
+        var by = ty - 8 - b * 6 + Math.cos(t * 1.3 + b) * 1;
+        ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 2.2 + b);
+        ctx.fillStyle = cols[b];
+        ctx.beginPath(); ctx.arc(bx, by, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // 顶星
+      ctx.fillStyle = '#F5D98B';
+      ctx.beginPath(); ctx.arc(tx, ty - 68, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+  },
+  '12-31': {
+    draw: function (x, y, w, h, t) {
+      // 一簇烟花在场景上方，sin(t) 闪烁
+      var cx = x + w - 80, cy = y + 36;
+      for (var c = 0; c < 3; c++) {
+        var ccx = cx + (c - 1) * 22;
+        var burst = (Math.sin(t * 1.8 + c * 2) + 1) * 0.5;
+        ctx.globalAlpha = 0.3 + 0.5 * burst;
+        ctx.strokeStyle = c === 0 ? '#F5D98B' : (c === 1 ? '#E8503E' : '#B98AC9');
+        ctx.lineWidth = 1;
+        for (var r = 0; r < 8; r++) {
+          var a = (Math.PI * 2 * r) / 8;
+          var rr = 4 + burst * 10;
+          ctx.beginPath();
+          ctx.moveTo(ccx, cy);
+          ctx.lineTo(ccx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+          ctx.stroke();
+        }
+        ctx.fillStyle = c === 0 ? '#F5D98B' : (c === 1 ? '#E8503E' : '#B98AC9');
+        ctx.beginPath(); ctx.arc(ccx, cy, 1.6 + burst * 1.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+};
+
 var VISIT_MSGS = [
   '我带小菇来串门啦，给你带了一颗小松果',
   '路过你的菇窝，留下一点今天的好心情',
@@ -4307,6 +4394,18 @@ function termCompanyLine(tm) {
   var pool = TERM_COMPANY_LINES[tm.fx] || TERM_COMPANY_LINES.sparkle;
   return pool[hashStr('termcompany|' + todayKey() + '|' + (tm.md || '')) % pool.length];
 }
+// 节日加深（round 51）：判定 tm 是否为节日（区别于纯节气）。立春/雨水/小寒等不算，
+// 元旦/圣诞/跨年/除夕/春节/元宵/清明/端午/中秋/国庆/重阳/七夕/腊八/小年算。
+// 只判 TERMS 里实际存在的条目名（TERM_COMPANY_LINES 通用句的节日覆盖走 HOLIDAY_LINES）。
+function isHoliday(tm) {
+  if (!tm || !tm.name) return false;
+  return /元旦|圣诞|跨年|除夕|春节|新年|元宵|清明|端午|中秋|国庆|重阳|七夕|腊八|小年/.test(tm.name);
+}
+// 节日大场面装饰按 md 取：未命中返 null（走默认 termFor 粒子层，不重复装饰）
+function holidayDecorFor(md) {
+  if (!md) return null;
+  return HOLIDAY_DECOR[md] || null;
+}
 function hasTermStamp(md) {
   if (!md || !Array.isArray(state.termStamps)) return false;
   return state.termStamps.indexOf(md) >= 0;
@@ -7000,7 +7099,13 @@ function dailyRefresh() {
     var tm = termFor(td);
     if (tm && tm.md) addTermStamp(tm.md);
     if (tm && tipOnce('term:' + td)) {
-      pushMoment(tm.name + ' · 今日限定', tm.line, state.active || 'blue', 'term', {});
+      // 节日加深（round 51）：节日时 milestone title 换「节日限定」、line 用 HOLIDAY_LINES 首句；
+      // 非节日逐字节不变（isHoliday 守卫）。shareKind 仍 'term'、不增队列分支。
+      if (isHoliday(tm) && HOLIDAY_LINES[tm.md]) {
+        pushMoment(tm.name + ' · 节日限定', HOLIDAY_LINES[tm.md][0], state.active || 'blue', 'term', {});
+      } else {
+        pushMoment(tm.name + ' · 今日限定', tm.line, state.active || 'blue', 'term', {});
+      }
     }
     // 慢递信到期的提醒
     if (Array.isArray(state.capsules)) {
@@ -7691,6 +7796,12 @@ function drawScene(x, y, w, h, scene, t) {
   if (w >= 200) drawDecoLayer(x, y, w, h, t);
   // 氛围光影（round 31）：按时辰给场景罩一层很轻的天色纱（缩略图也叠，夹在 clip 内）
   drawSceneAmbient(x, y, w, h, scene);
+  // 节日加深（round 51）：节日大场面装饰画在 clip 内（deco/天气/ambient 之上、粒子层之下），
+  // 只大场景画（w>=200，与 fx 粒子层同门）；非节日/无装饰 md 走 null 不画。
+  if (w >= 200) {
+    var _hd = isHoliday(termFor()) ? holidayDecorFor(termFor().md) : null;
+    if (_hd) { try { _hd.draw(x, y, w, h, t); } catch (e) {} }
+  }
   ctx.restore();
   rr(x, y, w, h, 22);
   ctx.strokeStyle = 'rgba(255,255,255,0.8)';
@@ -8396,6 +8507,8 @@ function drawHome(t) {
     if (wl && ((wsNow && wsNow.phase === 'walk') || sitNow)) line = wl;
     else if (moodState.ev && beat % 2 === 0) line = moodState.why;
     else if (_napNowLine && beat % 2 === 0) line = NAP_LINES[hashStr('napline|' + todayKey() + '|' + Math.floor(_beatNap / 6)) % NAP_LINES.length];
+    // 节日加深（round 51）：节日偶数拍优先用 HOLIDAY_LINES 专属句，非节日日/无该 md 走通用 termCompanyLine 不变。
+    else if (tmNow && isHoliday(tmNow) && beat % 2 === 0) line = (HOLIDAY_LINES[tmNow.md] || [termCompanyLine(tmNow)])[hashStr('holiday|' + todayKey() + '|' + Math.floor(beat / 2)) % (HOLIDAY_LINES[tmNow.md] ? HOLIDAY_LINES[tmNow.md].length : 1)];
     else if (tmNow && beat % 2 === 0) line = termCompanyLine(tmNow);
     else if (wl) line = wl;
     else if (moodState.ev) line = idleAct.text;
