@@ -1012,6 +1012,32 @@ function decoById(id) {
   for (var i = 0; i < DECOS.length; i++) if (DECOS[i].id === id) return DECOS[i];
   return null;
 }
+// ---------- 窗台小花园（round 45）----------
+// 最多 2 只小陶盆摆在场景卡右下角窗台边，慢慢长（0 冒芽 → 2 长叶 → 4 花苞 → ≥5 开花）。
+// 开花那天弹一张 milestone 卡（tipOnce 去重）；蔫了只换灰调样子，绝不扣状态、绝无倒计时。
+var GARDEN_FLOWERS = [
+  { k: 'pansy',   name: '三色堇', col: '#B98AC9', line: '三种颜色开在一只小盆里，漂亮吧' },
+  { k: 'bell',    name: '风铃草', col: '#8FB6DE', line: '风一过，它就轻轻点了一下头' },
+  { k: 'daisy',   name: '小雏菊', col: '#F6D98B', line: '最普通也最亮的一小朵，送你' }
+];
+var GARDEN_STAGES = ['冒芽了', '长出叶子', '结了花苞', '开花啦'];
+function gardenFlower(k) {
+  for (var i = 0; i < GARDEN_FLOWERS.length; i++) if (GARDEN_FLOWERS[i].k === k) return GARDEN_FLOWERS[i];
+  return GARDEN_FLOWERS[0];
+}
+// k 是否为合法花种（gardenFlower 对未知 k 会兜底第一项，所以单独判）
+function gardenFlowerK(k) {
+  if (typeof k !== 'string' || !k) return false;
+  for (var i = 0; i < GARDEN_FLOWERS.length; i++) if (GARDEN_FLOWERS[i].k === k) return true;
+  return false;
+}
+// 成长档位：纯派生（种下日 + 相差天数），今天种 = 0 冒芽、隔天 1 长叶、第 3 天 2 花苞、第 5 天起 3 开花。
+// 数学：floor((dayDiff + 1) / 2) 再 clamp 到 0..3 —— 慢慢来，一天只进一小步。
+function gardenStage(g, td) {
+  td = td || todayKey();
+  if (!g || typeof g.day !== 'string' || !g.day) return 0;
+  return clamp(Math.floor((dayDiff(g.day, td) + 1) / 2), 0, 3);
+}
 function ownedDecos() {
   if (!Array.isArray(state.decoOwned)) return [];
   var out = [];
@@ -4713,7 +4739,8 @@ var state = {
   daySnaps: [],
   petNames: {},
   numVol: 1,
-  energyNotes: []
+  energyNotes: [],
+  garden: []
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -4889,6 +4916,21 @@ else {
     });
   }
   state.energyNotes = _enClean.slice(-20);
+}
+// 窗台小花园（round 45）归一化：非数组 → []；逐项校验 k 合法、day/water 日期格式（缺 water 兜 day）；超 2 盆留最早种的 2 只。
+if (!Array.isArray(state.garden)) state.garden = [];
+else {
+  var _gdClean = [];
+  var _gdK = {};
+  for (var _gdi = 0; _gdi < state.garden.length; _gdi++) {
+    var _g = state.garden[_gdi];
+    if (!_g || typeof _g !== 'object') continue;
+    if (typeof _g.k !== 'string' || !gardenFlowerK(_g.k)) continue;
+    if (typeof _g.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(_g.day)) continue;
+    var _gdWater = (typeof _g.water === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(_g.water)) ? _g.water : _g.day;
+    _gdClean.push({ k: _g.k, day: _g.day, water: _gdWater });
+  }
+  state.garden = _gdClean.slice(0, 2);
 }
 function save() {
   try { syncTitles(); } catch (e) {}
@@ -6560,6 +6602,8 @@ function dailyRefresh() {
     // 天气采集在前（可能刚刚记下今天起雾），owl 写入在下方 hrNow 行——为兜住深夜 owl 的情况，
     // boot 后还会再补调一次 checkNatDecos（幂等，tipOnce 去重）。
     try { checkNatDecos(td); } catch (e) {}
+    // 窗台小花园（round 45）：翻新时检查有没有盆到开花档（stage 3），tipOnce 去重后弹 milestone 卡。
+    try { checkGardenBloom(td); } catch (e) {}
     if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
     if (!state.dayMarks[td]) state.dayMarks[td] = { c: state.active || 'blue', e: todayEventIdx() };
     var markKeys = [];
@@ -6739,7 +6783,11 @@ var ui = {
   sessActs: 0,
   sessLastTotals: null,
   sessLastActive: 0,
-  sessBreakTold: false
+  sessBreakTold: false,
+  // 窗台小花园（round 45）：当日 tap 结算的运行态缓存（防同帧重复结算），不进存档。
+  gardenTapDay: '',
+  gardenPotted: 0,
+  gardenWatered: 0
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -7090,6 +7138,47 @@ function drawSceneAmbient(x, y, w, h, scene) {
   ctx.fillRect(x, y, w, h);
 }
 
+// 雨雾天窗玻璃留痕（round 45）：rain/fog 天，带窗场景（coffee / kitchen / night）的窗子上蒙一层薄雾 + 两道擦痕；
+// rain 天再叠 1~2 条往下淌的水线（sin(t) 微动）。纯 t 派生、零状态、零随机；小图（分享卡缩略）也照画，
+// 这是「屋里也有天气」的那一点氛围事实，跟着 drawScene 走即自然。
+// fog 天比 rain 天更浓（雾气更厚），rain 天水线明显。
+function drawWindowFog(scene, wx, wy, ww, wh, t) {
+  var wk = todayWeather().k;
+  if (wk !== 'rain' && wk !== 'fog') return;
+  if (scene !== 'coffee' && scene !== 'kitchen' && scene !== 'night') return;
+  ctx.save();
+  // 限制在窗子矩形内
+  ctx.beginPath(); ctx.rect(wx, wy, ww, wh); ctx.clip();
+  // 雾气浓度：fog 天更浓
+  var fogA = wk === 'fog' ? 0.20 : 0.12;
+  ctx.fillStyle = 'rgba(255,255,255,' + fogA + ')';
+  ctx.fillRect(wx, wy, ww, wh);
+  // 两道歪斜擦痕（像是有人随手抹过）
+  ctx.strokeStyle = 'rgba(255,255,255,' + (fogA + 0.10) + ')';
+  ctx.lineWidth = Math.max(1, ww * 0.012);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(wx + ww * 0.18, wy + wh * 0.10);
+  ctx.lineTo(wx + ww * 0.42, wy + wh * 0.62);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(wx + ww * 0.66, wy + wh * 0.18);
+  ctx.lineTo(wx + ww * 0.84, wy + wh * 0.58);
+  ctx.stroke();
+  // rain 天：1~2 条往下淌的水线，sin(t) 微动
+  if (wk === 'rain') {
+    ctx.strokeStyle = 'rgba(220,235,245,0.35)';
+    ctx.lineWidth = Math.max(0.8, ww * 0.008);
+    for (var li = 0; li < 2; li++) {
+      var lx = wx + ww * (0.30 + li * 0.36) + Math.sin(t * 0.8 + li) * ww * 0.02;
+      var lTop = wy + wh * 0.15;
+      var lBot = wy + wh * (0.70 + 0.10 * Math.sin(t * 1.2 + li * 1.7));
+      ctx.beginPath(); ctx.moveTo(lx, lTop); ctx.lineTo(lx, lBot); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawScene(x, y, w, h, scene, t) {
   ctx.save();
   rr(x, y, w, h, 22);
@@ -7104,6 +7193,7 @@ function drawScene(x, y, w, h, scene, t) {
     drawHill(x, x + w, y + h, groundY + 16, '#454C70', 8, 1.2);
     drawHouse(x + 32, groundY + 40, 0.9);
     fillRR(x + 48, groundY + 21, 10, 18, 2, '#F9DF9F');
+    drawWindowFog(scene, x + 48, groundY + 21, 10, 18, t);
     drawHill(x, x + w, y + h, groundY + 46, '#5C617D', 6, 3);
   } else if (scene === 'sunset') {
     skyGrad(x, y, w, h, '#F7C4A8', '#FBE4BE');
@@ -7176,6 +7266,7 @@ function drawScene(x, y, w, h, scene, t) {
       fillRR(sx, y + 48, 46, 42, 6, '#FBF4E7', '#E6D3BC', 1.5);
       ctx.strokeStyle = '#E6D3BC'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(sx, y + 69); ctx.lineTo(sx + 46, y + 69); ctx.stroke();
+      drawWindowFog(scene, sx, y + 48, 46, 42, t);
     }
     var kTop = Math.min(groundY + 16, y + h - 10);
     fillRR(x, kTop, w, y + h - kTop, 0, '#E7CFAF');
@@ -7186,6 +7277,7 @@ function drawScene(x, y, w, h, scene, t) {
     fillRR(x + 42, y + 26, 130, 150, 10, '#FFFBF2', '#D9C6AF', 3);
     ctx.strokeStyle = '#D9C6AF'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x + 107, y + 26); ctx.lineTo(x + 107, y + 176); ctx.stroke();
+    drawWindowFog(scene, x + 42, y + 26, 130, 150, t);
     drawSun(x + 245, y + 60, 20, '#FFE7B0');
     var cTop = Math.min(groundY + 22, y + h - 10);
     fillRR(x, cTop, w, y + h - cTop, 0, '#DFC7A9');
@@ -8075,7 +8167,7 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   my = _wp.y;
   // 节气节日陪伴（round 41）：节气/节日当天场景卡左下角内侧多一件小手绘小物（无热点，画在蘑菇下层）
   drawTermOrnament(t, si, cardY, cardH);
-  drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY);
+  drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY, cardH);
   // 首页小物件可点（round 30）：摆进菇窝的物件各有软台词；只在首页且无面板时响应。
   // 收益恒等：不加菇币/亲近度，只 showToast + tap 音 + 轻震 + 6 粒子。
   // 热点在摸菇热点之后注册；物件位置与 drawDecoLayer 同款映射，中心 ±25px。
@@ -8099,7 +8191,7 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   }
 }
 // 场景卡里的小菇 + 摸摸互动 + 来客小菇 + 今日一问入口
-function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY) {
+function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY, cardH) {
   // 走位驱动：每帧 drawHome 在 mx,my 里已写入走位插值位置，本函数只读 mx,my 即可。
   // 蘑菇绘制位置：拎起跟手 / 落地回弹 / 默认走位位置
   var px = mx, py = my, ps = ms, pdrop = false;
@@ -8232,6 +8324,147 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   drawHomeAwaitNote(t, mx, my, ms, cardY);
   // 随机路过奇遇（round 37）：偶尔有小生灵漂过场景卡，纯视觉不互动，仅首页且无面板时。
   drawHomeEncounter(t, si, cardY);
+  // 窗台小花园（round 45）：场景卡右下角最多 2 只小陶盆，慢慢长，tap 浇水/埋种。
+  drawHomeGarden(t, cardY, cardH);
+}
+// 窗台小花园（round 45）：场景卡右下角贴边摆 2 只小陶盆（x=300/333 一带，避开左下 round 41 节气小物、
+//   台词条、右侧物件热点、门口小纸条、来客小菇）。空盆位虚线暗示可埋种；有盆按档位画芽/叶/苞/花；
+//   隔天没浇水只换灰调样子 + 一句 9px 灰字「有点渴了」（无状态扣减、无倒计时，回来浇就恢复）。
+//   tap 热点约 28×28/盆：空位埋种（花种当天 hash 确定性）、有盆且今天没浇则浇水，今天已浇 toast 软提示。
+//   收益恒等：不加菇币/亲近度/dailyStats，不进 todaySnapshot/分享卡（drawShareCard 直接 drawScene 不经过这里）。
+function drawHomeGarden(t, cardY, cardH) {
+  var td = todayKey();
+  var pots = Array.isArray(state.garden) ? state.garden : [];
+  for (var i = 0; i < 2; i++) {
+    // 盆位：右下贴边、台词条（cardY+cardH-56 起 44 高）上方留 ~10px，避免重叠
+    var gx = 298 + i * 34, gy = cardY + cardH - 70;
+    var g = pots[i];
+    var stage = g ? gardenStage(g, td) : -1;
+    // 今天浇过 → 盆土深色湿润；隔天没浇 → 灰调 + 「有点渴了」
+    var thirsty = g && g.water !== td && dayDiff(g.water, td) >= 2;
+    var wateredToday = g && g.water === td;
+    ctx.save();
+    // 陶盆（梯形感用两层圆角矩形拼）
+    var potTop = gy + 10;
+    fillRR(gx - 11, potTop, 22, 12, 3, '#C58F5E', '#A06A40', 1);
+    fillRR(gx - 8, potTop + 11, 16, 6, 2, '#B37C4E', '#9C6238', 1);
+    // 盆土：浇过湿润深色，否则浅色
+    ctx.fillStyle = wateredToday ? '#6B4E33' : '#A98B67';
+    ctx.beginPath(); ctx.ellipse(gx, potTop + 2, 9, 3, 0, 0, Math.PI * 2); ctx.fill();
+    if (!g) {
+      // 空盆位：虚线小圈 + 「点它埋一颗种子」暗示（9px 灰字贴盆边，不挡台词条 —— 台词条在 cardY+cardH-56 起）
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#C9BBA5'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(gx, gy - 2, 7, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      text('埋颗种子', gx, gy - 20, 8, '#B3A98D', 'center');
+    } else {
+      var flowerInfo = gardenFlower(g.k);
+      var col = flowerInfo.col;
+      // 渴了 → 整体灰调（只换样子，无状态扣减）
+      if (thirsty) col = '#AFAF9E';
+      var bob = Math.sin(t * 1.8 + i) * 0.8;
+      if (stage >= 3) {
+        // 开花：3~4 朵小花瓣 + 花心，轻微 sin 呼吸
+        var openPulse = 1 + 0.06 * Math.sin(t * 2 + i);
+        ctx.fillStyle = col;
+        for (var p = 0; p < 4; p++) {
+          var pa = p * Math.PI / 2 + i;
+          ctx.beginPath();
+          ctx.ellipse(gx + Math.cos(pa) * 4.4 * openPulse, gy - 12 + Math.sin(pa) * 2.8 * openPulse + bob, 3.4, 2.4, pa, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#FFF6D9';
+        ctx.beginPath(); ctx.arc(gx, gy - 12 + bob, 2.6, 0, Math.PI * 2); ctx.fill();
+        // 两片叶子
+        ctx.fillStyle = thirsty ? '#9BA88F' : '#7FAF86';
+        ctx.beginPath(); ctx.ellipse(gx - 5, gy + 6 + bob * 0.5, 4, 1.8, -0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(gx + 5, gy + 7 + bob * 0.5, 4, 1.8, 0.5, 0, Math.PI * 2); ctx.fill();
+      } else if (stage === 2) {
+        // 花苞：茎 + 顶端一颗圆苞（苞尖带一点花色）
+        ctx.strokeStyle = thirsty ? '#9BA88F' : '#7FAF86'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(gx, gy + 8); ctx.quadraticCurveTo(gx + 1, gy, gx, gy - 5 + bob); ctx.stroke();
+        ctx.fillStyle = thirsty ? '#B8B8A8' : '#9DC49B';
+        ctx.beginPath(); ctx.ellipse(gx, gy - 7 + bob, 3.2, 4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(gx, gy - 9.5 + bob, 1.6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = thirsty ? '#9BA88F' : '#7FAF86';
+        ctx.beginPath(); ctx.ellipse(gx - 4.5, gy + 5, 3.4, 1.6, -0.5, 0, Math.PI * 2); ctx.fill();
+      } else if (stage === 1) {
+        // 长叶：两片舒展叶子
+        ctx.fillStyle = thirsty ? '#B8B8A8' : '#8FBF96';
+        ctx.beginPath(); ctx.ellipse(gx - 4, gy + 4 + bob * 0.5, 5, 2.2, -0.6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(gx + 4, gy + 5 + bob * 0.5, 5, 2.2, 0.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = thirsty ? '#9BA88F' : '#7FAF86'; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(gx, gy + 8); ctx.lineTo(gx, gy + 2); ctx.stroke();
+      } else {
+        // 冒芽（stage 0）：一颗小绿芽从土里探出头
+        ctx.strokeStyle = thirsty ? '#B8B8A8' : '#8FBF96'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(gx, gy + 8); ctx.quadraticCurveTo(gx, gy + 2, gx + Math.sin(t + i) * 1.5, gy - 2); ctx.stroke();
+        ctx.fillStyle = thirsty ? '#C4C4B4' : '#9DC49B';
+        ctx.beginPath(); ctx.ellipse(gx + Math.sin(t + i) * 1.5, gy - 2, 2.4, 1.6, 0.4, 0, Math.PI * 2); ctx.fill();
+      }
+      if (thirsty) text('有点渴了', gx, gy - 20, 8, '#A89F8C', 'center');
+    }
+    ctx.restore();
+    // tap 热点（与物件同 gate：面板开/里程碑弹卡时不注册）：
+    // 覆盖花头 + 盆身，但底边严格压在台词条（barY = cardY+cardH-56）之上留出间隙，
+    // 用 hy-22..hy-2 区间（即 gy-22..gy-2，底边 = gy-2 = cardY+cardH-72），与台词条 barY=cardY+cardH-56 留 16px 空隙。
+    if (ui.panel === '' && !ui.milestone) {
+      (function (idx, hx, hy) {
+        addHot(hx - 14, hy - 22, 28, 20, function () { gardenTap(idx); });
+      })(i, gx, gy);
+    }
+  }
+}
+// 花盆 tap：空位埋种（花种当天 hash 确定性）/ 有盆且今天没浇 → 浇水 / 今天已浇 → 软提示。
+// 收益恒等：不加菇币/亲近度/dailyStats；ui.gardenTapDay 只是防同帧重复结算的运行态缓存（不进存档）。
+function gardenTap(idx) {
+  var td = todayKey();
+  if (ui.gardenTapDay !== td) { ui.gardenTapDay = td; ui.gardenPotted = 0; ui.gardenWatered = 0; }
+  var pots = Array.isArray(state.garden) ? state.garden : [];
+  var g = pots[idx];
+  if (!g) {
+    gardenPlant(idx);
+    return;
+  }
+  if (g.water === td) {
+    showToast('今天已经喝饱啦');
+    return;
+  }
+  g.water = td;
+  save();
+  playSfx('tap');
+  buzz('light');
+  burst(298 + idx * 34, 260, '#8FBFDE', 6);
+  showToast('咕嘟咕嘟，喝饱了');
+}
+// 埋一颗种子：花种按 hashStr('garden|'+todayKey()) % 3 当天确定性选（同一天所有 tap 同种花），落 {k, day, water}。
+// 已满 2 盆（不该走到这 —— 空位才显示埋种）时守卫拒。粒子/音效/震动轻反馈，不加币。
+function gardenPlant(idx) {
+  var td = todayKey();
+  if (!Array.isArray(state.garden)) state.garden = [];
+  if (state.garden.length >= 2) { showToast('窗台上已经摆满啦'); return; }
+  var fk = GARDEN_FLOWERS[hashStr('garden|' + td) % GARDEN_FLOWERS.length].k;
+  state.garden.push({ k: fk, day: td, water: td });
+  if (state.garden.length > 2) state.garden = state.garden.slice(0, 2);
+  save();
+  playSfx('tap');
+  buzz('light');
+  burst(298 + idx * 34, 260, '#F6D98B', 6);
+  showToast(gardenFlower(fk).name + ' 的种子埋好啦，慢慢等它长');
+}
+// 开花弹卡：dailyRefresh 翻新分支里扫一遍，stage 到 3 且 tipOnce 未标记 → pushMoment 弹 milestone 卡（复用队列，无新面板）。
+function checkGardenBloom(td) {
+  if (!Array.isArray(state.garden)) return;
+  for (var i = 0; i < state.garden.length; i++) {
+    var g = state.garden[i];
+    if (!g || gardenStage(g, td) < 3) continue;
+    var f = gardenFlower(g.k);
+    if (tipOnce('gardenBloom:' + g.k + ':' + g.day)) {
+      pushMoment(f.name + ' 开花啦', f.line, state.active || 'blue', 'milestone', { flower: g.k });
+    }
+  }
 }
 // 首页门口小纸条：未读时画一张米白小纸条在蘑菇右脚边，带轻微上下浮动 + 呼吸红点
 // 放在场景卡内右上低处（mx+58, my+44），不挡今日一问入口（cardY+66, h=22）与来客 pill
