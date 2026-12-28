@@ -1008,6 +1008,55 @@ var DECO_TAP_LINES = {
   flowerbed: ['花瓣上停着今天的风', '这里藏着一整个季节'],
   rug:       ['软软的小地毯，踩上去暖乎乎的', '小地毯铺好，脚底都是软的']
 };
+// 家具使用痕（round 50）：物件摸久了有熟悉的小痕迹。两条通道，都不进进度/成就/分享。
+// 通道 A：杂货铺列表里已拥有件下方一行静态「用着的痕迹」文案（每款 1 句，纯装饰、零状态）。
+var DECO_WEAR_LINES = {
+  windchime: '铃舌磨圆了一点，声音更轻了',
+  lamp:      '灯柱抱着一圈暖色',
+  mailbox:   '门牙印印着信来的日子',
+  swing:     '木藤被磨得亮亮的',
+  cushion:   '坐出了一点软软的窝',
+  birdhouse: '鸟窝口磨出一道浅浅的光',
+  teapot:    '壶嘴磕了个小豁口',
+  umbrella:  '伞柄被手心捂得温温的',
+  calendar:  '翻卷了三个小角',
+  lantern:   '提手缠了一圈细绳',
+  plaque:    '木牌上的字摸得有点浅了',
+  flowerbed: '土沿踩出一道小脚印',
+  rug:       '中间毛绒被踩得更软了',
+  stump:     '年轮又添了浅浅一圈',
+  moss:      '边角被风梳得齐齐的',
+  starjar:   '罐口磨出一小圈柔光',
+  blossom:   '花枝折口结了疤',
+  cicada:    '翅脉又薄透了一点',
+  maple:     '叶柄被掐出了一道指甲印',
+  snowman:   '纽扣眼被摩得发亮'
+};
+// 通道 B：同一物件累计被 tap ≥5 次后，tap 台词多一句「和主人熟了」的专属软话，
+// 与 DECO_TAP_LINES 两句合成 3 句池（hash % 3）；<5 次时仍是原 2 句池逐字节不变。
+// 纯文案升级，收益恒等（不加币/亲近/每日统计）。
+var DECO_FAMILIAR_LINES = {
+  windchime: '你一靠近，它就先叮了一下',
+  lamp:      '夜再深，它都先替你亮着',
+  mailbox:   '今天来的是你，它早等着啦',
+  swing:     '你还没坐稳，它就开始晃',
+  cushion:   '一坐下它就知道你想靠一会儿',
+  birdhouse: '小鸟今天替它叫了你一声',
+  teapot:    '水刚开，都替你想好了',
+  umbrella:  '你一伸手它就先撑开了一半',
+  calendar:  '今天的日子它早就替你记着',
+  lantern:   '光一暗它就先替你暖过来',
+  plaque:    '你的心愿它读了一遍又一遍',
+  flowerbed: '今天的风它都先替你闻过了',
+  rug:       '你一脱鞋它就软软地接住',
+  stump:     '你坐下它就稳稳托住',
+  moss:      '你摸过的地方都软软的',
+  starjar:   '你一抬头它就先亮了一颗',
+  blossom:   '你走过它就先落了一瓣',
+  cicada:    '你一停步它就替你听一会儿',
+  maple:     '你一伸手它就先红给你看',
+  snowman:   '你一靠近它就先笑圆了脸'
+};
 function decoById(id) {
   for (var i = 0; i < DECOS.length; i++) if (DECOS[i].id === id) return DECOS[i];
   return null;
@@ -4928,7 +4977,8 @@ var state = {
   petNames: {},
   numVol: 1,
   energyNotes: [],
-  garden: []
+  garden: [],
+  decoUsed: {}
 };
 var saveLoadedFresh = false; // 存档损坏时本次启动用干净默认值（boot 后 toast 一次）
 try {
@@ -5119,6 +5169,18 @@ else {
     _gdClean.push({ k: _g.k, day: _g.day, water: _gdWater });
   }
   state.garden = _gdClean.slice(0, 2);
+}
+// 家具使用痕（round 50）归一化：非对象兜 {}；只留 DECOS 合法 id 的 key；值须正整数（0 或负数剔除）。
+// 计数为 tap 时自增（tap handler 不 save，等下一次任意 save 自然捎上），19 款天然封顶无对象膨胀。
+if (!state.decoUsed || typeof state.decoUsed !== 'object' || Array.isArray(state.decoUsed)) state.decoUsed = {};
+else {
+  var _duKeep = {};
+  for (var _duI = 0; _duI < DECOS.length; _duI++) {
+    var _duId = DECOS[_duI].id;
+    var _duN = state.decoUsed[_duId];
+    if (typeof _duN === 'number' && isFinite(_duN) && _duN >= 1) _duKeep[_duId] = Math.floor(_duN);
+  }
+  state.decoUsed = _duKeep;
 }
 function save() {
   try { syncTitles(); } catch (e) {}
@@ -8372,7 +8434,16 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
         addHot(hx - 25, hy - 25, 50, 50, function () {
           var pool = DECO_TAP_LINES[did];
           if (!pool || !pool.length) return;
-          showToast(pool[hashStr('decotap|' + todayKey() + '|' + did + '|' + (state.petCount || 0)) % pool.length]);
+          // 家具使用痕（round 50）：累计 tap 计数（轻痕不 save，靠下次任意 save 捎上）；
+          // 累计 ≥5 次后 tap 台词多一句 DECO_FAMILIAR_LINES 专属软话，合成 3 句池（hash % 3），
+          // <5 次仍是原 2 句池逐字节不变（同款同次序确定性保持，round30 断言从 0 起 tap 不红）。
+          var used = (state.decoUsed && state.decoUsed[did]) || 0;
+          used = used + 1;
+          if (!state.decoUsed || typeof state.decoUsed !== 'object') state.decoUsed = {};
+          state.decoUsed[did] = used;
+          var famLine = DECO_FAMILIAR_LINES[did];
+          var fullPool = (used >= 5 && famLine) ? [pool[0], pool[1], famLine] : pool;
+          showToast(fullPool[hashStr('decotap|' + todayKey() + '|' + did + '|' + (state.petCount || 0)) % fullPool.length]);
           playSfx('tap');
           buzz('light');
           burst(hx, hy - 16, '#F5D98B', 6);
@@ -11420,6 +11491,9 @@ function drawShopPanel(t) {
     text(d.line, 108, ry + 32, 9, C.ink2, 'left');
     if (owned) {
       text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
+      // 家具使用痕（round 50）通道 A：已拥有件下方一行静态「用着的痕迹」小情书（纯文案，零状态零判定）。
+      var wearLine = DECO_WEAR_LINES[d.id];
+      if (wearLine) text('用着的痕迹 · ' + wearLine, 108, ry + 56, 8.5, '#B0A99A', 'left');
     } else if (isSeason) {
       // 季节限定小物（round 38）：当季显示免费 · 当季限定，过季显示过季提示
       if (seasonReady) text('免费 · 当季限定', 108, ry + 46, 9, '#C98A4A', 'left', 'bold');
