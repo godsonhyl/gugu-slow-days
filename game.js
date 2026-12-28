@@ -8959,11 +8959,12 @@ function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
   fillRR(28, ty + 34, 104, 18, 9, 'rgba(255,253,249,0.92)', '#EADCC8', 1);
   text('☁ 发呆一会儿', 80, ty + 43, 9, '#7A6353', 'center', 'bold');
   addHot(28, ty + 34, 104, 18, function () { openZenPanel(); });
-  // 分享轻入口（round 46）：紧挨发呆 chip 右侧，一键晒「此刻」（doShare('moment')），
-  // 不进晒一晒网格、不弹层。x=136 紧接发呆 chip(28+104=132) 留 4px，右边界 240 不碰圆点行(ty+62)。
+  // 分享入口（round 46 + 48 微调）：紧挨发呆 chip 右侧，改成打开完整「晒一晒」菜单——
+  // 用户反馈"分享还是要点右上角，不友好"：一键直达不如先进菜单可见全貌。
+  // radius 补充：'shareThisMoment()' 保留（推荐头 fallback 与 doShare('moment') 直达仍在用）。
   fillRR(136, ty + 34, 104, 18, 9, '#F8E9E1', '#EAD3C8', 1);
-  text('✈ 晒这一刻', 188, ty + 43, 9, '#B06D5F', 'center', 'bold');
-  addHot(136, ty + 34, 104, 18, function () { shareThisMoment(); });
+  text('✈ 晒一晒', 188, ty + 43, 9, '#B06D5F', 'center', 'bold');
+  addHot(136, ty + 34, 104, 18, function () { openShareSheet(); });
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(38, ty + 62); ctx.lineTo(337, ty + 62); ctx.stroke();
   for (var i = 0; i < SLOTS.length; i++) {
@@ -9049,6 +9050,11 @@ function drawHomeQuickActions(cardY, cardH) {
       drawButton(16, by + 146, 165, 30, '菇窝装修 · ' + placedDecos().length + '/' + DECO_MAX, '#F3EAE0', '#8A6A3C', 10.5, function () { openShopPanel(); });
       var sunN = state.sunset && state.sunset.watched ? '已看日落' : '一起看日落';
       drawButton(194, by + 146, 165, 30, '☀ ' + sunN, '#F8E9E1', '#B06D5F', 10.5, function () { openSunsetPanel(); });
+      // 分享入口（用户反馈"分享还是要点右上角，不友好"）：底部拇指区也放一枚直达「晒一晒」，
+      // 短屏逐级隐藏与上面几行同规则（by+220 仍在屏内才画）。
+      if (by + 220 < H - navH) {
+        drawButton(16, by + 182, 165, 30, '✈ 分享给朋友', '#F8E9E1', '#B06D5F', 10.5, function () { openShareSheet(); });
+      }
     }
   }
 }
