@@ -594,6 +594,34 @@ var TERMS = [
   { md: '12-25', name: '圣诞', line: '把今天的好心情装进袜子里', fx: 'sparkle' }
 ];
 
+// 节气节日陪伴（round 41）：节气当天首页台词条换的应景话，按 TERMS 的 fx 四类分组（每类 ≥3 句 ≤18 字）
+var TERM_COMPANY_LINES = {
+  sparkle: [
+    '亮晶晶的日子，慢慢过',
+    '今天的光，刚刚好',
+    '一闪一闪的，都是好日子',
+    '把今天的小雀跃收进帽子里'
+  ],
+  snow: [
+    '天冷了，帽尖也要暖暖的',
+    '雪落下来的时候，慢慢听',
+    '围巾绕好，今天也不着急',
+    '冷一点也没关系，心里暖'
+  ],
+  petal: [
+    '风软软的，像在说慢慢来',
+    '花开得慢，你也一样',
+    '把春天的小声音收好',
+    '今天适合发一会儿呆'
+  ],
+  leaf: [
+    '风里有一点秋天的味道',
+    '叶子慢慢落，日子慢慢过',
+    '秋天的小步子，轻轻的',
+    '捡一片落叶，夹进今天里'
+  ]
+};
+
 var VISIT_MSGS = [
   '我带小菇来串门啦，给你带了一颗小松果',
   '路过你的菇窝，留下一点今天的好心情',
@@ -3886,6 +3914,13 @@ function termByMd(md) {
   if (md.length > 5) md = md.slice(5);
   for (var i = 0; i < TERMS.length; i++) if (TERMS[i].md === md) return TERMS[i];
   return null;
+}
+// 节气节日陪伴（round 41）：节气当天首页台词条的应景话（按 fx 分组），
+// 同一天同一节气所有设备看到同一句（hashStr 日期 + md 确定性），tm 为空返回空串
+function termCompanyLine(tm) {
+  if (!tm) return '';
+  var pool = TERM_COMPANY_LINES[tm.fx] || TERM_COMPANY_LINES.sparkle;
+  return pool[hashStr('termcompany|' + todayKey() + '|' + (tm.md || '')) % pool.length];
 }
 function hasTermStamp(md) {
   if (!md || !Array.isArray(state.termStamps)) return false;
@@ -7743,8 +7778,15 @@ function drawHome(t) {
   if (ui.lifted || ui.liftDrop) line = LIFT_LINES[hashStr('lift|' + todayKey() + '|' + beat) % LIFT_LINES.length];
   else if (ui.hugGlow > 0) line = HUG_LINES[hashStr('hug|' + todayKey() + '|' + beat) % HUG_LINES.length];
   else {
+    var tmNow = termFor();
+    var wsNow = ui.walkState;
+    var sitNow = !!(wsNow && wsNow.phase !== 'walk' && wsNow.toSpot && wsNow.toSpot.k === 'mat' && walkDecoCushion());
     var wl = walkLine(t, si, moodState.key, todayWeather().k);
-    if (wl) line = wl;
+    // 节气节日陪伴（round 41）：节气日偶数拍把「应景话」换上台（走动期「正慢慢踱到…」与坐蒲团专属句仍优先；
+    // 停留相偶数拍原有的天气碎碎念在节气日让位给节气句）。奇数拍分支原样保留。
+    if (wl && ((wsNow && wsNow.phase === 'walk') || sitNow)) line = wl;
+    else if (tmNow && beat % 2 === 0) line = termCompanyLine(tmNow);
+    else if (wl) line = wl;
     else if (moodState.ev) line = (beat % 2 === 0) ? moodState.why : idleAct.text;
     else if (beat % 2 === 1) line = idleAct.text;
     else if (randBy(daySeed) > 0.6) line = cap.desc;
@@ -7755,6 +7797,77 @@ function drawHome(t) {
   drawHomeTimeline(t, si, realIdx, cardY, cardH);
   // 互动按钮
   drawHomeQuickActions(cardY, cardH);
+}
+// 节气节日陪伴小物（round 41）：节气/节日当天场景卡左下角内侧画一件应景小手绘小物。
+// 按 TERMS 条目的 fx 分四类（sparkle 小星 / snow 小雪堆+雪花 / petal 小花 / leaf 小橙叶）；
+// 纯视觉、无热点、无奖励、零随机、不进存档/分享卡（drawShareCard 直接 drawScene 不经过这里）。
+function drawTermOrnament(t, si, cardY, cardH) {
+  var tm = termFor();
+  if (!tm) return;
+  var fx = tm.fx || 'sparkle';
+  // 场景卡左下角内侧、台词条（drawHome 里 barY = cardY + cardH - 56 起 44 高）上方留 10px 的空位
+  var ox = 38, oy = cardY + cardH - 66;
+  ctx.save();
+  if (fx === 'snow') {
+    // 一小堆雪 + 一片小雪花（三条交叉线）
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.beginPath(); ctx.ellipse(ox, oy, 11, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(226,236,250,0.95)';
+    ctx.beginPath(); ctx.ellipse(ox - 4, oy - 1, 5, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+    var sfx = ox + 9, sfy = oy - 11 + Math.sin(t * 2) * 1.4;
+    for (var a = 0; a < 3; a++) {
+      var ang = (Math.PI / 3) * a;
+      ctx.beginPath();
+      ctx.moveTo(sfx - Math.cos(ang) * 4, sfy - Math.sin(ang) * 4);
+      ctx.lineTo(sfx + Math.cos(ang) * 4, sfy + Math.sin(ang) * 4);
+      ctx.stroke();
+    }
+  } else if (fx === 'petal') {
+    // 小粉花（5 瓣 + 小绿茎）
+    ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(ox, oy + 5); ctx.quadraticCurveTo(ox + 1, oy, ox, oy - 5); ctx.stroke();
+    ctx.fillStyle = '#9DC99B';
+    ctx.beginPath(); ctx.ellipse(ox + 5, oy + 3, 4, 2, 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F6C7D0';
+    for (var p = 0; p < 5; p++) {
+      var pa = (Math.PI * 2 * p) / 5 - Math.PI / 2;
+      ctx.beginPath(); ctx.arc(ox + Math.cos(pa) * 4.5, oy - 8 + Math.sin(pa) * 4.5, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#F7D98A';
+    ctx.beginPath(); ctx.arc(ox, oy - 8, 2.2, 0, Math.PI * 2); ctx.fill();
+  } else if (fx === 'leaf') {
+    // 一小片橙叶（旋转椭圆 + 叶脉）
+    var lrot = -0.5 + Math.sin(t * 1.2) * 0.08;
+    ctx.save();
+    ctx.translate(ox, oy - 4);
+    ctx.rotate(lrot);
+    ctx.fillStyle = '#E8B75B';
+    ctx.beginPath(); ctx.ellipse(0, 0, 9, 4.4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#C98E3C'; ctx.lineWidth = 1.1; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-7, 0); ctx.lineTo(8, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-2, -2.4); ctx.lineTo(2, 0.4); ctx.moveTo(2, 2.4); ctx.lineTo(-2, -0.4); ctx.stroke();
+    ctx.restore();
+  } else {
+    // sparkle：一颗小星星 + 两点闪烁（sin(t*2) 呼吸）
+    var tw = 0.7 + 0.3 * Math.sin(t * 2);
+    ctx.fillStyle = '#F7D98A';
+    ctx.globalAlpha = tw;
+    var sx = ox, sy = oy - 5;
+    ctx.beginPath();
+    for (var q = 0; q < 10; q++) {
+      var qa = -Math.PI / 2 + (Math.PI * q) / 5;
+      var qr = q % 2 === 0 ? 7 : 3;
+      var qx = sx + Math.cos(qa) * qr, qy = sy + Math.sin(qa) * qr;
+      if (q === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FFF1C4';
+    ctx.beginPath(); ctx.arc(ox - 9, oy - 9, 1.6 + 0.8 * Math.sin(t * 2 + 1), 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox + 9, oy - 10, 1.4 + 0.7 * Math.sin(t * 2 + 2), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
 }
 // 场景卡：状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
 function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct) {
@@ -7799,6 +7912,8 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   var _wp = walkPos(t, si, moodState.key, todayWeather().k, cardY, cardH);
   mx = _wp.x;
   my = _wp.y;
+  // 节气节日陪伴（round 41）：节气/节日当天场景卡左下角内侧多一件小手绘小物（无热点，画在蘑菇下层）
+  drawTermOrnament(t, si, cardY, cardH);
   drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY);
   // 首页小物件可点（round 30）：摆进菇窝的物件各有软台词；只在首页且无面板时响应。
   // 收益恒等：不加菇币/亲近度，只 showToast + tap 音 + 轻震 + 6 粒子。
