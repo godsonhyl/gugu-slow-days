@@ -9102,7 +9102,8 @@ function drawHomeBuddies(t, si, mx, my, ms, cardY) {
   if (together === 'makeup') {
     var hx = mx, hy = my - 52, hs = 0.9 + Math.sin(t * 2) * 0.1;
     ctx.save();
-    ctx.globalAlpha = 0.85;
+    // 合拍心形透明度乘 ctx 当前 base（同 R39 review 基调——别用绝对值盖掉外层渐隐，如 easter hide）
+    ctx.globalAlpha = (typeof ctx.globalAlpha === 'number' ? ctx.globalAlpha : 1) * 0.85;
     ctx.fillStyle = 'rgba(240,166,190,0.85)';
     ctx.beginPath();
     ctx.moveTo(hx, hy + 7 * hs);
@@ -11027,11 +11028,12 @@ function drawVisitPanel(t) {
   if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 372, 9.5, '#9A7A5C', 'center');
   // 串门叼小礼（round 49）：收到小叶子礼物的串门卡在留言框下、按钮区上补一行小字 + 小叶子图形；
   // 不改按钮布局（三按钮 y=390、两按钮 y=432、close 474 全保持）。
+  // review 修复：原 prop 行在 372、gift 行在 376 只隔 4px 会叠字；同时在场时 prop 上移 364、gift 下移 380，留 16px 干净间距。
   if (g.gift) {
-    text('叼来了一片小叶子送你 · +2 菇币', 187, 376, 9.5, '#9A7A5C', 'center');
-    // 小手绘叶子：两瓣 arc 合成叶形 + 一条中脉线（12px 大小，绿色，贴在小字右侧）
+    if (g.prop) text('它留下了一份小物件：' + g.prop, 187, 364, 9.5, '#9A7A5C', 'center');
+    text('叼来了一片小叶子送你 · +2 菇币', 187, 380, 9.5, '#9A7A5C', 'center');
     var _lfX = 187 + (ctx.measureText('叼来了一片小叶子送你 · +2 菇币').width / 2) + 18;
-    var _lfY = 376 - 3;
+    var _lfY = 380 - 3;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(_lfX - 5, _lfY + 4);
@@ -11672,8 +11674,10 @@ function drawShopPanel(t) {
     if (owned) {
       text(isPlaced ? '✓ 已摆放' : '✓ 已拥有', 108, ry + 46, 9, '#7AA86F', 'left', 'bold');
       // 家具使用痕（round 50）通道 A：已拥有件下方一行静态「用着的痕迹」小情书（纯文案，零状态零判定）。
+      // review 修复：原行 ry+56 沉出行框（rowH-6=52）会落到下一行色带、且最长句约 170px 穿进右侧按钮列（btnX=248）。
+      // 改用 fitText 限宽 138px + 基线提至 ry+50（盒内留 2px 底距），行高不变。
       var wearLine = DECO_WEAR_LINES[d.id];
-      if (wearLine) text('用着的痕迹 · ' + wearLine, 108, ry + 56, 8.5, '#B0A99A', 'left');
+      if (wearLine) text(fitText('用着的痕迹 · ' + wearLine, 138, 8.5), 108, ry + 50, 8.5, '#B0A99A', 'left');
     } else if (isSeason) {
       // 季节限定小物（round 38）：当季显示免费 · 当季限定，过季显示过季提示
       if (seasonReady) text('免费 · 当季限定', 108, ry + 46, 9, '#C98A4A', 'left', 'bold');
