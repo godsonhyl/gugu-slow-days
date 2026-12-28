@@ -140,6 +140,19 @@ var SIT_LINES = [
   '坐下来，脚趾头都是暖的',
   '就用这个姿势待一会儿'
 ];
+// 低打扰温柔提醒（round 36）：同一次久坐里互动很多时，小菇轻轻劝歇一会儿。
+// 一段坐姿最多一次（sessBreakTold 门），静置 5 分钟视为换了一段，重来。
+// 台词按 hashStr('break|'+todayKey()) 当天确定，同一台设备全天同一句。
+var SESS_IDLE_RESET = 300;      // 秒：静置超过这个时长就重置这一段的互动计数
+var SESS_BREAK_THRESHOLD = 40;  // 一次连续坐姿里的互动次数阈值，到了轻劝一次
+var BREAK_LINES = [
+  '我也想发发呆，一起歇会儿？',
+  '你都忙一阵了，我也打个盹',
+  '先去看看窗外吧，我等你回来',
+  '手心都暖了，去喝口水吧',
+  '我们都不急，歇一口气',
+  '你也伸个懒腰呀'
+];
 
 // 发呆模式（round 33）：12 秒一轮的呼吸引导节律——吸 4s / 停 2s / 呼 4s / 停 2s。
 // zenPhaseR(p) 是显式四段线性插值：p ∈ [0,1] 对应一轮 12 秒里的相位，
@@ -6383,7 +6396,16 @@ var ui = {
   // 发呆模式（round 33）：zenStart 为面板打开时刻 Date.now()，zenT 每帧由差值算秒；
   // 不进 frame 衰减块、不进 state、不进 todaySnapshot。
   zenStart: 0,
-  zenT: 0
+  zenT: 0,
+  // 低打扰温柔提醒（round 36）：同一次连续坐姿里的互动累计，纯运行态不进存档。
+  //   sessActs      这一段坐姿累计的互动次数（每日 stats 的增量之和）
+  //   sessLastTotals 上一帧的每日统计总和，用来算本帧增量；null 表示还没初始化
+  //   sessLastActive 最后一次有互动发生时的 anim.t（秒）；静置过久则重置
+  //   sessBreakTold  这一段坐姿里是否已轻劝过一次，到阈值后只提醒一次
+  sessActs: 0,
+  sessLastTotals: null,
+  sessLastActive: 0,
+  sessBreakTold: false
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -11550,6 +11572,37 @@ function frame() {
       showToast('画笔打了个小趔趄，继续慢慢画');
     }
   }
+  // 低打扰温柔提醒（round 36）：独立新块，在绘制 try/catch 之后、scheduleFrame 之前。
+  // 由 frame 的 anim.t 驱动（不另起定时器），每日统计的增量算「这一段坐姿」的互动量，
+  // 静置 5 分钟（SESS_IDLE_RESET）视为换了一段、计数重来；到阈值只轻劝一次（sessBreakTold 门）。
+  // 纯运行态不进存档；台词语气温柔、当天确定（hashStr('break|'+todayKey())），不弹层不红点。
+  try {
+    var _sessTd = todayKey();
+    var _sessD = state.dailyStats && state.dailyStats[_sessTd];
+    var _sessTot = 0;
+    if (_sessD) {
+      _sessTot = (_sessD.pets || 0) + (_sessD.notes || 0) + (_sessD.photos || 0)
+        + (_sessD.draws || 0) + (_sessD.answers || 0) + (_sessD.letters || 0)
+        + (_sessD.moments || 0);
+    }
+    if (ui.sessLastTotals === null) {
+      ui.sessLastTotals = _sessTot;
+    } else if (_sessTot > ui.sessLastTotals) {
+      ui.sessActs += _sessTot - ui.sessLastTotals;
+      ui.sessLastActive = anim.t;
+      ui.sessLastTotals = _sessTot;
+    } else if (anim.t - ui.sessLastActive > SESS_IDLE_RESET) {
+      ui.sessActs = 0;
+      ui.sessBreakTold = false;
+      ui.sessLastActive = anim.t;
+    }
+    if (ui.sessActs >= SESS_BREAK_THRESHOLD && !ui.sessBreakTold) {
+      showToast(BREAK_LINES[hashStr('break|' + _sessTd) % BREAK_LINES.length]);
+      ui.sessBreakTold = true;
+      playSfx('tap');
+      buzz('light');
+    }
+  } catch (e2) { /* 低打扰：任何意外都静默，不影响主循环 */ }
   scheduleFrame(frame);
 }
 var frameErrTold = false;
