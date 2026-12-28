@@ -251,6 +251,25 @@ var STREAK_LINES = [
   '又来啦，它把帽子擦了又擦，就怕你今天不来',
   '这些天你天天来，它把每个时辰都留给你一半'
 ];
+// ---------- 隐藏彩蛋（round 25）----------
+// 三种触发：连续点 N 下 → 翻身 roll；拖到角落 → 藏进伞 hide；深夜打开 → 深夜里程碑。
+// 收益恒定（彩蛋不加 coins/petCount），不进存档（petTapRun / easterFx 都是 ui 态），
+// 不进 todaySnapshot / 晒一晒（深夜彩蛋走 'milestone' kind 复用里程碑弹卡通道）。
+// 文案按 hashStr('easter|'+today+'|'+pose+'|'+petCount) 确定性取，同天同次一致。
+var EASTER_LINES = [
+  '翻了个身，帽尖都歪了',
+  '藏进伞里偷看你',
+  '深夜好安静，它陪你一起醒着',
+  '哎呀被你发现了，它不好意思地又躺下了',
+  '帽子像伞一样撑开，里面藏着一颗小星星',
+  '翻来覆去睡不着，原来在等你多摸几下',
+  '藏好了藏好了，你猜它在不在',
+  '夜深了，它把月亮偷偷藏进帽子里'
+];
+// 连续摸菇触发阈值与重置窗口（模块级计数器，不进存档）
+var PET_TAP_EGG = 5;          // 连续点 N 下触发「翻身」
+var PET_TAP_RUN_RESET = 1.2;  // tap 间隔超过此秒数则重置计数
+var CORNER_PAD = 36;          // 拖到场景四角附近的判定边距（逻辑坐标）
 // 衣帽间：tap-to-equip 配饰，尽量复用 drawMushroom 现有分支
 var WARDROBE = [
   { id: 'prop-sprout',   name: '小嫩芽',   slot: 'prop',  line: '帽尖冒出一点新绿',  avail: function () { return true; } },
@@ -4050,6 +4069,7 @@ function shareTitle(kind, extra) {
     var zq = QUIZ_BANK[zi % QUIZ_BANK.length];
     return '小菇小测验：' + zq.q + ' 你能答对吗？';
   }
+  if (kind === 'milestone' && extra && extra.egg) return '深夜的小菇 · ' + cap.name + ' 陪你一起醒着';
   if (kind === 'milestone') return '和 ' + cap.name + ' 相遇 ' + (extra.n || 1) + ' 天啦，慢日子还在继续';
   if (kind === 'report') return '我的小菇这周走了 ' + (extra.n || 0) + ' 步慢日子，来看看周报';
   if (kind === 'bond') return '我和 ' + cap.name + ' 的亲近度升到「' + (extra.bond || bondInfo(state.petCount).name) + '」啦';
@@ -5014,6 +5034,14 @@ function shareCardKindReport(spec, kind, extra, h) {
     spec.caps = single(activeId, wearOpts({ mood: 'happy' }));
     return true;
   }
+  if (kind === 'milestone' && extra && extra.egg) {
+    spec.tag = '深夜';
+    spec.title = '深夜的小菇';
+    spec.sub = extra.line || '夜深了，它陪你一起醒着';
+    spec.note = '慢日子里的小惊喜';
+    spec.caps = single(activeId, wearOpts({ mood: 'sleepy' }));
+    return true;
+  }
   if (kind === 'milestone') {
     spec.tag = '纪念日';
     spec.title = '和 ' + h.active.name + ' 相遇 ' + (extra.n || 1) + ' 天啦';
@@ -5599,6 +5627,12 @@ function dailyRefresh() {
     syncTitles();
     save();
   }
+  // 深夜打开彩蛋（round 25）：夜时段（slotIndex>=6，星光小屋）当天首次打开时弹一张里程碑卡。
+  // 走 tipOnce('nightEgg:'+td) 去重，复用 'milestone' kind 分享通道，不另开分享 kind / 不进存档额外字段。
+  if (slotIndex(new Date().getHours()) >= 6 && tipOnce('nightEgg:' + td)) {
+    var nightLine = EASTER_LINES[hashStr('easter|' + td + '|night|' + (state.petCount || 0)) % EASTER_LINES.length];
+    pushMoment('深夜的小菇', nightLine, state.active || 'blue', 'milestone', { egg: 'night', line: nightLine });
+  }
 }
 dailyRefresh();
 if (saveLoadedFresh) setTimeout(function () { showToast('换了个新本子，重新慢慢记'); }, 0);
@@ -5660,6 +5694,8 @@ var ui = {
   holding: false,     // 长按抱抱已触发（按压中）
   hugGlow: 0,         // 抱抱余韵（秒，按 dt 衰减）
   touchFx: null,      // 部位触摸瞬时反馈 { zone:'cap'|'cheek'|'stem', t }（t 秒按 dt 衰减）
+  // 隐藏彩蛋瞬时反馈（round 25）：{ pose:'roll'|'hide', t }，独立衰减块；只首页主菇传给 drawMushroom。
+  easterFx: null,
   // 自主走位状态机（round 21）：不进存档，页面进 home 冷启动；零分配复用单对象。
   // walkState = { fromSpot, toSpot, t0, phase, progress }
   //   phase: 'hold' 停留在 toSpot | 'walk' 从 fromSpot 走向 toSpot
@@ -6130,10 +6166,32 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     }
   }
 
+  // 隐藏彩蛋瞬时形变（round 25）：触发态优先级最高，触发时压住 walk/touch 视觉。
+  // 进度 p = 1 - easterT/maxT，起手最强→淡出。
+  var easterK = opts.easter || '';
+  var easterT = (typeof opts.easterT === 'number') ? opts.easterT : 0;
+  var easterRot = 0, easterScale = 1, easterScaleY2 = 1, easterScaleHat = 1, easterAlpha = 1, easterMood = '';
+  if (easterK && easterT > 0) {
+    var maxT = easterK === 'hide' ? 1.4 : 1.2;
+    var p = clamp(1 - easterT / maxT, 0, 1);
+    if (easterK === 'roll') {
+      // 翻身：轻微翻滚 + 变扁再回弹 + 困倦表情
+      easterRot = Math.sin(p * Math.PI) * 0.5;
+      easterScaleY2 = 1 - 0.15 * Math.sin(p * Math.PI);
+      easterMood = 'sleepy';
+    } else if (easterK === 'hide') {
+      // 藏进伞：整只缩小藏起 + 帽子放大遮挡 + 渐隐
+      easterScale = 1 - 0.3 * p;
+      easterScaleHat = 1 + 0.4 * p;
+      easterAlpha = 1 - 0.6 * p;
+    }
+  }
+
   ctx.save();
+  if (easterAlpha < 1) ctx.globalAlpha = easterAlpha;
   ctx.translate(cx, cy + floatY + idleHop + walkBob);
-  if (idleTilt || walkSway) ctx.rotate(idleTilt + walkSway);
-  ctx.scale(s * breath * tzScaleX, s * breath * idleStretch * tzScaleY);
+  if (easterRot || idleTilt || walkSway) ctx.rotate(easterRot + idleTilt + walkSway);
+  ctx.scale(s * breath * tzScaleX * easterScale, s * breath * idleStretch * tzScaleY * easterScaleY2 * easterScale);
 
   // 影子
   ctx.fillStyle = 'rgba(74,59,50,0.12)';
@@ -6199,9 +6257,10 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   ctx.fillStyle = '#E9D4BC';
   ctx.beginPath(); ctx.ellipse(0, -12, 46, 11, 0, 0, Math.PI * 2); ctx.fill();
 
-  // 伞盖（带毛茸茸边）
+  // 伞盖（带毛茸茸边）；hide 彩蛋时伞盖纵向放大（伞盖变成遮挡的大帽子）
   var capColor = cap.hat || C.pink;
   ctx.save();
+  if (easterScaleHat !== 1) ctx.scale(1, easterScaleHat);
   ctx.shadowColor = 'rgba(74,59,50,0.12)';
   ctx.shadowBlur = 10;
   ctx.shadowOffsetY = 4;
@@ -6284,7 +6343,12 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   ctx.strokeStyle = '#8B6D5C'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
   ctx.beginPath();
   if (opts.capMood === 'sleepy') mood = 'sleepy';
-  if (mood === 'sleepy' || idleK === 'nap') {
+  if (easterMood === 'sleepy') {
+    // 翻身彩蛋：困倦 w 形小嘴（两个连着的小半圆）
+    ctx.arc(-2.6, 18, 2.6, 0.15, Math.PI - 0.15);
+    ctx.moveTo(2.6 + 2.6, 18);
+    ctx.arc(2.6, 18, 2.6, 0.15, Math.PI - 0.15);
+  } else if (mood === 'sleepy' || idleK === 'nap') {
     ctx.arc(0, 20, 2.5, 0, Math.PI);
   } else if (mood === 'happy' || mood === 'excited' || idleK === 'hum') {
     ctx.arc(0, 15, 5, 0.15, Math.PI - 0.15);
@@ -6371,6 +6435,7 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     ctx.globalAlpha = 1;
   }
   ctx.restore();
+  if (easterAlpha < 1) ctx.globalAlpha = 1;
 }
 
 // 衣帽间 extras 的小绘制助手（画在已 translate 到蘑菇中心、已 scale 的坐标系内）
@@ -6723,7 +6788,10 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     touchZone: ui.touchFx ? ui.touchFx.zone : '',
     touchFxT: ui.touchFx ? clamp(ui.touchFx.t, 0, 0.6) : 0,
     // 自主走位（round 21）：只在首页主菇传，分享卡/图鉴不传
-    walk: walkProg
+    walk: walkProg,
+    // 隐藏彩蛋瞬时反馈（round 25）：只在首页主菇传，分享卡/图鉴/合影不传不泄漏
+    easter: ui.easterFx ? ui.easterFx.pose : '',
+    easterT: ui.easterFx ? clamp(ui.easterFx.t, 0, 1.4) : 0
   };
   drawMushroom(px, py, ps, cap, t, outfitToOpts(wearOpts(baseOpts)));
   // 来串门的好友小菇（拎起/落地时不画，避免位置错乱）
@@ -6890,6 +6958,13 @@ function dropMushroom() {
   var _wp = walkPos(anim.t, si, liveMood(si).key, todayWeather().k, cardY, cardH);
   mx = _wp.x; my = _wp.y;
   burst(mx, my - 10, cap.hat, 10);
+  // 隐藏彩蛋（round 25）：拖到场景四角附近松手 →「藏进伞」。
+  // 只认拎起后的这次落地（本函数只在 ui.lifted 为 true 时被 onTouchEnd 调用），
+  // 松手位置 ui.liftX/liftY 是手指最终位置（逻辑坐标）；中段落地不触发。
+  var lx = ui.liftX, ly = ui.liftY;
+  if (lx < CORNER_PAD || lx > W - CORNER_PAD || ly < CORNER_PAD || ly > H + TOP - CORNER_PAD) {
+    triggerEaster('hide', lx, ly);
+  }
 }
 // 长按抱抱：+1 互动 + 爱心粒子 + 抱抱余韵 + 台词
 function doHug() {
@@ -10160,6 +10235,11 @@ function frame() {
     ui.touchFx.t -= dt;
     if (ui.touchFx.t <= 0) ui.touchFx = null;
   }
+  // 隐藏彩蛋瞬时反馈（round 25）：独立衰减块，不并进 touchFx；到 0 清空，复用单对象。
+  if (ui.easterFx) {
+    ui.easterFx.t -= dt;
+    if (ui.easterFx.t <= 0) ui.easterFx = null;
+  }
   if (ui.liftDrop) {
     ui.liftDrop.t += dt;
     if (ui.liftDrop.t > 0.32) ui.liftDrop = null;
@@ -10348,8 +10428,33 @@ WX.onTouchEnd(function (e) {
     h.lastTap = { x: tapX, y: tapY };
     h.fn();
     h.lastTap = null;
+    // 隐藏彩蛋（round 25）：连续点 N 下 →「翻身」。模块级计数器（不进存档），
+    // 只在 home tab 且命中的是摸菇热点时累计（h.isPet 由 petHot 标记，收益仍由 petHot 管，恒不加钱）。
+    if (ui.tab === 'home' && isPetHot(h)) {
+      if (petTapRun > 0 && anim.t - petTapRunT > PET_TAP_RUN_RESET) petTapRun = 0;
+      petTapRun++;
+      petTapRunT = anim.t;
+      if (petTapRun >= PET_TAP_EGG) {
+        petTapRun = 0;
+        triggerEaster('roll', tapX, tapY);
+      }
+    }
   }
 });
+// 隐藏彩蛋触发（round 25）：置 ui.easterFx + 台词（EASTER_LINES 按 hashStr 确定性取）
+// + 爱心粒子 + 音效 + 轻震。不额外加 coins/petCount（收益恒等，petHot/dropMushroom 各管各的）。
+var petTapRun = 0, petTapRunT = -99;
+function triggerEaster(pose, x, y) {
+  ui.easterFx = { pose: pose, t: pose === 'hide' ? 1.4 : 1.2 };
+  var td = todayKey();
+  var line = EASTER_LINES[hashStr('easter|' + td + '|' + pose + '|' + (state.petCount || 0)) % EASTER_LINES.length];
+  showToast('✦ ' + line);
+  var cap = capById(state.active || 'blue');
+  burst(x, y, cap.hat, 14);
+  burst(x, y, '#F0A6BE', 8);
+  playSfx('milestone');
+  buzz('light');
+}
 
 var handledQueryKey = '';
 function handledKeyFor(q) {
