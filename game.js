@@ -191,6 +191,43 @@ var HUG_LINES = [
   '听见你心跳了，好慢好安心',
   '一小团软软的，给你靠着'
 ];
+// ---------- 部位级触摸反应（round 23）----------
+// 摸菇一个热点内按 tap 落点细分为三段：伞盖 / 脸腮 / 伞柄。
+// 收益恒定（petCount/coins/bump 不变），只是台词/音效/粒子/瞬时形变不同。
+// 分区线由热点矩形自身比例推得（不依赖闭包里的 mx,my），为未来走位合并预留。
+var TOUCH_ZONES = [
+  { k: 'cap',   name: '伞盖', sfx: 'tap',  buzz: 'light',
+    lines: [
+      '帽子被摸得亮亮的',
+      '帽尖软软地塌了一点，又弹回来',
+      '绒毛被你拂顺啦，亮晶晶',
+      '伞盖轻轻一沉，像在点头',
+      '摸到帽顶那一撮小绒毛啦'
+  ] },
+  { k: 'cheek', name: '腮', sfx: 'letter', buzz: 'light',
+    lines: [
+      '唰一下红了脸',
+      '腮帮子热乎乎的，别看啦',
+      '脸侧被你挠得痒痒的',
+      '它把脸往你手心蹭了蹭',
+      '粉粉的，连耳朵都红啦'
+  ] },
+  { k: 'stem', name: '伞柄', sfx: 'pop',  buzz: 'light',
+    lines: [
+      '嗖地缩了一下',
+      '伞柄被戳得好痒',
+      '它踮起脚又缩回去',
+      '底部软软的，像小果冻',
+      '哎呀，别戳肚子啦'
+  ] }
+];
+// 连续陪伴专属句（连续 ≥3 天互动，第一次摸菇时换上）
+var STREAK_LINES = [
+  '连着好几天都来摸摸它，它把日子过成了等你',
+  '第 N 天啦，它早就把你的脚步声记进帽子里了',
+  '又来啦，它把帽子擦了又擦，就怕你今天不来',
+  '这些天你天天来，它把每个时辰都留给你一半'
+];
 // 衣帽间：tap-to-equip 配饰，尽量复用 drawMushroom 现有分支
 var WARDROBE = [
   { id: 'prop-sprout',   name: '小嫩芽',   slot: 'prop',  line: '帽尖冒出一点新绿',  avail: function () { return true; } },
@@ -1202,7 +1239,12 @@ function liveMood(si, skipTransient) {
   }
   if (state.dailyAnswers && state.dailyAnswers[td]) return { key: 'happy', label: '满足', face: 'happy', why: '今天想说的话，已经被好好收进帽子里了', ev: true };
   var st = (state.dailyStats && state.dailyStats[td]) || {};
-  if ((st.pets || 0) >= 3) return { key: 'happy', label: '开心', face: 'happy', why: '今天被好好陪过了，脚步都是轻的', ev: true };
+  if ((st.pets || 0) >= 3) {
+    // 连续摸了好几天的玩家，why 文案加强为连续陪伴专属句（key 仍是 happy，只换 why）
+    var sd = (typeof state.petStreakDays === 'number') ? state.petStreakDays : 0;
+    return { key: 'happy', label: '开心', face: 'happy',
+      why: sd >= 3 ? STREAK_LINES[hashStr('happy|' + td + '|' + sd) % STREAK_LINES.length] : '今天被好好陪过了，脚步都是轻的', ev: true };
+  }
   var face = slot.mKey || 'calm';
   return { key: face, label: slot.mood, face: face, why: slot.act };
 }
@@ -3452,6 +3494,59 @@ function petLine(cap) {
   var pc = (state && state.petCount) || 0;
   return pool[hashStr('pet|' + todayKey() + '|' + pc) % pool.length];
 }
+// ---------- 部位级触摸（round 23）----------
+// 部位台词所在的 pets 热点对象（onTouchEnd 命中后把 tap 落点记上去，petHot 内读取）
+var petHotRef = null;
+function zoneOfHotTap() {
+  if (!petHotRef) return TOUCH_ZONES[0];
+  var z = petHotRef;
+  // 无落点信息（别的途径直接调 handler，如旧测试直接 fn()）：默认伞盖区
+  if (!z.lastTap || typeof z.lastTap.y !== 'number') return zoneByKey('cap') || TOUCH_ZONES[0];
+  return zoneOfY(z.lastTap.y, z);
+}
+// 从热点矩形自身推分区线（不依赖闭包里的 mx,my —— 为未来走位合并预留：
+// 热点矩形本身以蘑菇当前位置注册，走位后 mx,my 换成 px,py 时分区线天然跟着走）。
+// 矩形高 h = 130*ms（my-75*ms ~ my+55*ms），分区线在 my-35*ms 和 my+15*ms，
+// 即比例 capLine = (75-35)/130 = 40/130，stemLine = (75+15)/130 = 90/130。
+function zoneOfY(y, hot) {
+  var h = hot && hot.h ? hot.h : 130;
+  var capLine = hot.y + h * 40 / 130;
+  var stemLine = hot.y + h * 90 / 130;
+  if (y < capLine) return zoneByKey('cap') || TOUCH_ZONES[0];
+  if (y < stemLine) return zoneByKey('cheek') || TOUCH_ZONES[1];
+  return zoneByKey('stem') || TOUCH_ZONES[2];
+}
+function zoneByKey(k) {
+  for (var i = 0; i < TOUCH_ZONES.length; i++) if (TOUCH_ZONES[i].k === k) return TOUCH_ZONES[i];
+  return null;
+}
+// 部位台词：口吻前缀（capTone 保留）+ 部位句，按 (天, 部位, 当天第几次) 确定性选
+function zoneLine(zone, cap, myTurn) {
+  var pool = zone.lines;
+  var line = pool[hashStr('touch|' + todayKey() + '|' + zone.k + '|' + myTurn) % pool.length];
+  return capTone((cap && cap.id) ? cap.id : (state && state.active) || 'blue').p + '，' + line;
+}
+// 互动递进：把今天被摸的第几次（今天已记 pets 次数为 n，本次是第 n 次）翻成软文案前缀/后缀
+function petProgressText(myTurn) {
+  var todayPets = (state.dailyStats && state.dailyStats[todayKey()] && state.dailyStats[todayKey()].pets) || 0;
+  var used = (typeof myTurn === 'number' && myTurn > 0) ? myTurn : todayPets;
+  var out = { prefix: '', suffix: '' };
+  // 第 2 次起且 <5 次：前缀一下
+  if (used >= 2 && used < 5) out.prefix = '又来摸我啦 · ';
+  // ≥5 次的偶数拍换这句；第 8 次的 +5 菇币 toast 由 petHot 主流程另行覆盖
+  else if (used >= 5 && used % 2 === 0) out.prefix = '今天把手心都摸暖了 · ';
+  var sd = (typeof state.petStreakDays === 'number') ? state.petStreakDays : 0;
+  if (sd >= 3) out.suffix = '（第 ' + sd + ' 天都来陪你）';
+  return out;
+}
+// 连续陪伴专属句（连续 ≥3 天的今天第一次摸菇时用它替代部位句，口吻前缀保留）
+// 把模板里的 N 占位换成实际天数，让文案读起来自然（不显示成数值面板，只是软文案）
+function streakLine(cap) {
+  var sd = (typeof state.petStreakDays === 'number') ? state.petStreakDays : 0;
+  var idx = hashStr('streak|' + todayKey() + '|' + sd) % STREAK_LINES.length;
+  var line = STREAK_LINES[idx].replace('N', String(sd));
+  return capTone((cap && cap.id) ? cap.id : (state && state.active) || 'blue').p + '，' + line;
+}
 function rr(x, y, w, h, r) {
   w = Math.max(0, w); h = Math.max(0, h);
   r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -3518,6 +3613,7 @@ var state = {
   photos: [],
   props: [],
   petCount: 0,
+  petStreakDays: 0,
   noteCount: 0,
   drawCount: 0,
   pity: 0,
@@ -3628,6 +3724,7 @@ state.life.owl = !!state.life.owl;
 if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
 if (typeof state.uid !== 'string' || !state.uid) state.uid = '';
 if (typeof state.uname !== 'string') state.uname = '';
+if (typeof state.petStreakDays !== 'number' || state.petStreakDays < 0) state.petStreakDays = 0;
 if (!state.mates || typeof state.mates !== 'object') state.mates = {};
 if (!Array.isArray(state.decoOwned)) state.decoOwned = [];
 else state.decoOwned = state.decoOwned.filter(function (id) { return typeof id === 'string' && id; });
@@ -5243,6 +5340,10 @@ function dailyRefresh() {
     var yKey = todayKey(y);
     state.streak = state.lastVisitDay === yKey ? (state.streak || 0) + 1 : 1;
     state.lastVisitDay = td;
+    // 互动递进记忆：昨天摸过（dailyStats.pets>0）则连续摸菇天数 +1，断了清零。
+    // 只影响摸菇 toast 的软文案与开心 why（不显示数值、不进成就/面板/分享）。
+    var yd = state.dailyStats && state.dailyStats[yKey];
+    state.petStreakDays = (yd && (yd.pets || 0) > 0) ? (state.petStreakDays || 0) + 1 : 0;
     // 清理过期的一问答案（保留最近 7 天）
     if (state.dailyAnswers && typeof state.dailyAnswers === 'object') {
       var ak = [];
@@ -5377,7 +5478,8 @@ var ui = {
   liftX: 0, liftY: 0, // 拎起时蘑菇中心（逻辑坐标）
   liftDrop: null,     // 落地回弹动画 { t, fromX, fromY }
   holding: false,     // 长按抱抱已触发（按压中）
-  hugGlow: 0          // 抱抱余韵（秒，按 dt 衰减）
+  hugGlow: 0,         // 抱抱余韵（秒，按 dt 衰减）
+  touchFx: null       // 部位触摸瞬时反馈 { zone:'cap'|'cheek'|'stem', t }（t 秒按 dt 衰减）
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -5420,7 +5522,8 @@ var SFX_TABLE = {
   letter:    { f: 480, wave: 'sine',     dur: 0.16, vol: 0.05, to: 640 },
   milestone: { f: 560, wave: 'sine',     dur: 0.20, vol: 0.07, to: 840 },
   close:     { f: 420, wave: 'sine',     dur: 0.07, vol: 0.04, to: 360 },
-  error:     { f: 260, wave: 'triangle', dur: 0.11, vol: 0.05, to: 220 }
+  error:     { f: 260, wave: 'triangle', dur: 0.11, vol: 0.05, to: 220 },
+  pop:       { f: 660, wave: 'sine',     dur: 0.08, vol: 0.05, to: 880 }
 };
 function playSfx(name) {
   if (!state || !state.sfxOn) return;
@@ -5819,10 +5922,25 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   if (idleK === 'blink' && idleP > 0.35 && idleP < 0.62) blink = true;
   if (opts.blink) blink = true;
 
+  // 部位级触摸的瞬时反馈（round 23，round 12 只传给首页主菇）：
+  // 进度 p 从 1 衰减到 0，用 sin 回弹曲线做压扁/弹跳。
+  var tzK = opts.touchZone || '';
+  var tzT = (typeof opts.touchFxT === 'number') ? opts.touchFxT : 0;
+  var tzP = tzK ? clamp(tzT / 0.6, 0, 1) : 0; // 0(末) ~ 1(始)
+  var tzScaleX = 1, tzScaleY = 1;
+  if (tzK && tzP > 0) {
+    var spring = Math.sin(tzP * Math.PI); // 起手最大、衰减到 0 的半波
+    if (tzK === 'cap') tzScaleY = 1 - 0.06 * spring;          // 帽子压扁再回弹
+    else if (tzK === 'stem') {
+      var sq2 = 0.08 * spring;                               // 整只 squash 弹一下
+      tzScaleX = 1 + sq2; tzScaleY = 1 - sq2;
+    }
+  }
+
   ctx.save();
   ctx.translate(cx, cy + floatY + idleHop);
   if (idleTilt) ctx.rotate(idleTilt);
-  ctx.scale(s * breath, s * breath * idleStretch);
+  ctx.scale(s * breath * tzScaleX, s * breath * idleStretch * tzScaleY);
 
   // 影子
   ctx.fillStyle = 'rgba(74,59,50,0.12)';
@@ -5959,6 +6077,15 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
   ctx.fillStyle = 'rgba(235,140,135,0.38)';
   ctx.beginPath(); ctx.ellipse(-19, 17, 6, 3.5, 0, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(19, 17, 6, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+  // 部位级触摸：挠腮时脸侧淡淡粉晕（半透明，随反馈时间淡出；仅首页主菇会传 touchZone）
+  if (tzK === 'cheek' && tzP > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.22 * tzP;
+    ctx.fillStyle = '#F0A6BE';
+    ctx.beginPath(); ctx.ellipse(-21, 17, 11, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(21, 17, 11, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 
   // 嘴
   ctx.strokeStyle = '#8B6D5C'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
@@ -6381,7 +6508,10 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     happyMark: moodState.key === 'happy' && ui.petGlow > 0,
     lifted: ui.lifted,
     liftDrop: ui.liftDrop,
-    hug: ui.holding || ui.hugGlow > 0
+    hug: ui.holding || ui.hugGlow > 0,
+    // 部位级触摸的瞬时反馈（round 23）：只在首页主菇传，分享卡/图鉴/合影不传不泄漏
+    touchZone: ui.touchFx ? ui.touchFx.zone : '',
+    touchFxT: ui.touchFx ? clamp(ui.touchFx.t, 0, 0.6) : 0
   };
   drawMushroom(px, py, ps, cap, t, outfitToOpts(wearOpts(baseOpts)));
   // 来串门的好友小菇（拎起/落地时不画，避免位置错乱）
@@ -6408,17 +6538,27 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   // 摸菇热点：拎起 / 落地 / 抱抱按压时不注册（避免重复 pet）
   if (!ui.lifted && !ui.liftDrop) {
     addHot(mx - 60, my - 75 * ms, 120, 130 * ms, function petHot() {
+      // 部位分流（round 23）：收益恒定（petCount/coins/bump/petGlow 不变），只换台词/音效/粒子/形变。
+      // 落点由 onTouchEnd 写进热点对象 lastTap，无落点时兜底伞盖区。
+      var hotSelf = petHotRef || (hotspots[hotspots.length - 1]);
+      var zone = zoneOfHotTap();
+      var myTurn = (state.dailyStats && state.dailyStats[todayKey()] && state.dailyStats[todayKey()].pets) || 0;
+      myTurn += 1; // 本次 bump 前 +1 = 今天第几次
       var before = bondInfo(state.petCount).name;
       state.petCount++;
       state.coins += 1;
       if (state.petCount % 8 === 0) state.coins += 5;
       bumpStat('pets');
       ui.petGlow = 2.6;
+      ui.touchFx = { zone: zone.k, t: 0.6 };
       save();
       checkDailyTasks();
-      playSfx('tap');
-      buzz('light');
-      burst(mx, my - 20, cap.hat, state.petCount % 8 === 0 ? 16 : 10);
+      playSfx(zone.sfx);
+      buzz(zone.buzz);
+      // 粒子位置/颜色按部位：伞盖在帽顶、脸腮在脸侧、伞柄在底部
+      var pz = zone.k;
+      var py2 = pz === 'cap' ? my - 60 : (pz === 'cheek' ? my - 5 : my + 20);
+      burst(mx, py2, pz === 'cap' ? cap.hat : (pz === 'cheek' ? '#F0A6BE' : '#F5D98B'), state.petCount % 8 === 0 ? 16 : 10);
       var after = bondInfo(state.petCount);
       if (after.name !== before) {
         burst(mx, my - 30, '#F5D98B', 18);
@@ -6427,11 +6567,23 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
           pushMoment('亲近度升到「' + after.name + '」', after.word, state.active || 'blue', 'bond', { bond: after.name });
         }
       } else {
-        showToast(petLine(cap) + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
+        // 台词组装：口吻前缀 + 部位句（round 13 口吻系统保留），再叠互动递进前缀/后缀；
+        // 连续 ≥3 天的今天第一次摸菇换连续陪伴专属句。
+        var base;
+        var sd = (typeof state.petStreakDays === 'number') ? state.petStreakDays : 0;
+        if (sd >= 3 && myTurn === 1) base = streakLine(cap);
+        else {
+          base = zoneLine(zone, cap, myTurn);
+          var prg = petProgressText(myTurn);
+          base = prg.prefix + base + prg.suffix;
+        }
+        showToast(base + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
       }
     });
-    // 标记该热点为小菇热点（用于长按抱抱 / 拖拽拎起的识别）
-    hotspots[hotspots.length - 1].isPet = true;
+    // 标记该热点为小菇热点（用于长按抱抱 / 拖拽拎起的识别）；petHotRef 供部位落点读取
+    var petHotObj = hotspots[hotspots.length - 1];
+    petHotObj.isPet = true;
+    petHotRef = petHotObj;
   }
   // 多只同屏：已收集超过 1 只时，主菇旁补画最多 2 只「伙伴小菇」溜达待机。
   // 纯视觉生命感：无热点、不挡来客/今日一问位置；主菇被拎起时伙伴照常留守原地。
@@ -9786,6 +9938,10 @@ function frame() {
   if (ui.toastTimer > 0) ui.toastTimer -= dt;
   if (ui.petGlow > 0) ui.petGlow = Math.max(0, ui.petGlow - dt);
   if (ui.hugGlow > 0) ui.hugGlow = Math.max(0, ui.hugGlow - dt);
+  if (ui.touchFx) {
+    ui.touchFx.t -= dt;
+    if (ui.touchFx.t <= 0) ui.touchFx = null;
+  }
   if (ui.liftDrop) {
     ui.liftDrop.t += dt;
     if (ui.liftDrop.t > 0.32) ui.liftDrop = null;
@@ -9966,8 +10122,15 @@ WX.onTouchEnd(function (e) {
   if (ui.holding) { ui.holding = false; doHug(); return; }
   var pt = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
   if (!pt) return;
-  var h = hit(pt.clientX / K, pt.clientY / K - TOP);
-  if (h && h.fn.length < 5) h.fn();
+  var tapX = pt.clientX / K, tapY = pt.clientY / K - TOP;
+  var h = hit(tapX, tapY);
+  if (h && h.fn.length < 5) {
+    // 部位级触摸（round 23）：tap 落点记到命中的热点对象上，handler 内部自行读取分区。
+    // fn 声明不带参（fn.length 语义、手势路由全部不变），仅透传一条软信息。
+    h.lastTap = { x: tapX, y: tapY };
+    h.fn();
+    h.lastTap = null;
+  }
 });
 
 var handledQueryKey = '';
