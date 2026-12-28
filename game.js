@@ -153,6 +153,21 @@ var SIT_LINES = [
   '坐下来，脚趾头都是暖的',
   '就用这个姿势待一会儿'
 ];
+// 今日小食（round 53）：主菇脚边一碟当天+半天确定性的小食，纯视觉零互动零存档。
+// 按 hashStr('snack|'+td+'|'+floor(si/2)) 派生——同半天同设备一致，换半天换食。
+var TODAY_SNACKS = [
+  { k: 'cookie',  name: '小饼干' },
+  { k: 'berry',   name: '小莓果' },
+  { k: 'cake',    name: '小蛋糕' },
+  { k: 'acorn',   name: '小橡果' },
+  { k: 'soup',    name: '小热汤' },
+  { k: 'rice',    name: '小饭团' },
+  { k: 'tea',     name: '一小盏茶' },
+  { k: 'pudding', name: '小布丁' }
+];
+function todaySnack(td, si) {
+  return TODAY_SNACKS[hashStr('snack|' + String(td || '') + '|' + Math.floor((si || 0) / 2)) % TODAY_SNACKS.length];
+}
 // 午后小憩（round 48）：si===3（午后）命中窗时主菇短暂 nap 姿态 + 台词条一句应景话。
 // 纯派生（napDue 每 6 拍约 28 秒窗一次、1/5 概率、同窗一致），不进存档/ui/snapshot/分享卡。
 var NAP_LINES = [
@@ -1403,6 +1418,32 @@ function tidyDecos() {
   showToast('都放得整整齐齐');
   playSfx('tap');
   buzz('light');
+}
+
+// ---------- 布置主题（round 53）----------
+// 已摆物件组合的启发式「主题」：命中 ≥2 件同主题的物件就在杂货铺预览区亮一个小胶囊。
+// 纯软提示：无评分、无奖励、不进存档/称号/snapshot；只读 placedDecos，不写任何状态。
+var DECO_THEMES = [
+  { k: 'tea',    name: '小茶座', line: '坐下来喝一盏，慢慢聊',   ids: ['teapot', 'cushion', 'lamp'] },
+  { k: 'cozy',   name: '暖窝角', line: '灯光软软的窝',           ids: ['cushion', 'lantern', 'rug'] },
+  { k: 'garden', name: '小花园', line: '一小片自己的绿',         ids: ['flowerbed', 'moss', 'stump'] },
+  { k: 'night',  name: '夜的角落', line: '夜里也亮着一小盏',      ids: ['lamp', 'starjar', 'lantern'] },
+  { k: 'play',   name: '小乐园', line: '风也来玩了一会儿',        ids: ['swing', 'birdhouse', 'windchime'] },
+  { k: 'mail',   name: '心事角', line: '把日子和心愿收好',       ids: ['mailbox', 'calendar', 'plaque'] }
+];
+// 返回命中的主题 {name, line}（≥2 件命中即中，多主题取表序优先）；没有返回 null。
+function decoThemeName() {
+  var placed = placedDecos();
+  if (!placed || placed.length < 2) return null;
+  for (var i = 0; i < DECO_THEMES.length; i++) {
+    var th = DECO_THEMES[i];
+    var hit = 0;
+    for (var p = 0; p < placed.length; p++) {
+      if (th.ids.indexOf(placed[p].id) >= 0) hit++;
+    }
+    if (hit >= 2) return { name: th.name, line: th.line };
+  }
+  return null;
 }
 
 // ---------- 跨年限定（12/26 ~ 1/3 时间窗口）----------
@@ -8834,6 +8875,81 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   drawHomeEncounter(t, si, cardY);
   // 窗台小花园（round 45）：场景卡右下角最多 2 只小陶盆，慢慢长，tap 浇水/埋种。
   drawHomeGarden(t, cardY, cardH);
+  // 今日小食（round 53）：主菇脚边一碟当天+半天确定性的小食，纯观赏零互动。
+  drawHomeSnack(t, si, mx, my, ms, cardY, cardH);
+}
+// 今日小食（round 53）：主菇脚边摆一小碟吃的（按 hashStr('snack|'+td+'|'+floor(si/2)) 派生，
+// 同半天同设备一致、全设备同天同段一致）。纯视觉：无热点、无收益、不进存档/todaySnapshot/分享卡
+// （分享卡走 drawScene 不经过这里，天然不泄漏）。拎起/落地回弹时蘑菇不在原地，不画；
+// 有来客时碟子挪到主菇左侧错开（来客小菇在 mx+92）；蘑菇偏右（mx>250，接近花盆带）时碟子放左边避花盆。
+function drawHomeSnack(t, si, mx, my, ms, cardY, cardH) {
+  if (ui.lifted || ui.liftDrop || ui.holding) return;
+  var td = todayKey();
+  var snack = todaySnack(td, si);
+  if (!snack) return;
+  var hasGuest = !!guestCap();
+  // 位置避让：默认主菇右后侧；蘑菇偏右（mx>250 接近花盆带 gx≈298）或来客占用右侧时挪左边。
+  var sx = (mx > 250 || hasGuest) ? mx - 52 : mx + 34;
+  var sy = my + 26;
+  // 象牙白小碟（椭圆）+ 食物简笔画（≤14px，未知 k 画 cookie 兜底）
+  ctx.save();
+  ctx.fillStyle = '#FFF9EE';
+  ctx.beginPath(); ctx.ellipse(sx, sy + 2, 11, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.ellipse(sx, sy + 2, 11, 3.5, 0, 0, Math.PI * 2); ctx.stroke();
+  var k = snack.k;
+  if (k === 'berry') {
+    ctx.fillStyle = '#B2566B';
+    ctx.beginPath(); ctx.arc(sx - 4, sy - 1, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx + 1, sy - 2, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8E4A5C';
+    ctx.beginPath(); ctx.arc(sx + 5, sy, 2.4, 0, Math.PI * 2); ctx.fill();
+  } else if (k === 'cake') {
+    fillRR(sx - 6, sy - 3, 12, 5, 2, '#F2C6A0', '#DBA87E', 1);
+    fillRR(sx - 5, sy - 6, 10, 4, 2, '#FFF6EC');
+    ctx.fillStyle = '#E86A6A';
+    ctx.beginPath(); ctx.arc(sx, sy - 7, 1.3, 0, Math.PI * 2); ctx.fill();
+  } else if (k === 'acorn') {
+    ctx.fillStyle = '#B98A5E';
+    ctx.beginPath(); ctx.ellipse(sx, sy, 4.5, 5.5, 0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7A5A3C';
+    ctx.beginPath(); ctx.ellipse(sx, sy - 4, 5, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (k === 'soup') {
+    fillRR(sx - 6, sy - 4, 12, 6, 2, '#D98A5E', '#B76A44', 1);
+    ctx.fillStyle = '#E8B75B';
+    ctx.beginPath(); ctx.ellipse(sx, sy - 4, 5.5, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(230,180,120,0.7)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(sx - 2, sy - 7); ctx.quadraticCurveTo(sx - 3, sy - 10, sx - 1, sy - 11 + Math.sin(t * 2) * 0.6); ctx.stroke();
+  } else if (k === 'rice') {
+    ctx.fillStyle = '#FFFDF6';
+    ctx.beginPath(); ctx.moveTo(sx - 5.5, sy + 2); ctx.quadraticCurveTo(sx - 5, sy - 7, sx, sy - 7);
+    ctx.quadraticCurveTo(sx + 5, sy - 7, sx + 5.5, sy + 2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#E8E0D0';
+    ctx.beginPath(); ctx.ellipse(sx, sy + 2, 5.5, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (k === 'tea') {
+    fillRR(sx - 5, sy - 5, 10, 7, 2, '#E8DCD0', '#C9A98A', 1);
+    ctx.strokeStyle = '#C9A98A'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(sx + 6, sy - 2, 2.6, -1.2, 1.2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,190,190,0.65)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(sx - 2, sy - 7); ctx.quadraticCurveTo(sx - 3.5, sy - 11, sx - 1, sy - 12 + Math.sin(t * 2.4) * 0.8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx + 1, sy - 7); ctx.quadraticCurveTo(sx + 0, sy - 11, sx + 2.5, sy - 13 + Math.cos(t * 2) * 0.8); ctx.stroke();
+  } else if (k === 'pudding') {
+    ctx.fillStyle = '#F6DFB8';
+    ctx.beginPath(); ctx.arc(sx, sy + 1, 6, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#C98A4A';
+    ctx.beginPath(); ctx.arc(sx, sy + 1, 6, Math.PI, Math.PI * 1.5); ctx.lineTo(sx + 6, sy + 1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#E86A6A';
+    ctx.beginPath(); ctx.arc(sx, sy - 5.6, 1.4, 0, Math.PI * 2); ctx.fill();
+  } else {
+    // cookie 兜底（含未知 k）
+    ctx.fillStyle = '#D9A967';
+    ctx.beginPath(); ctx.arc(sx, sy - 1.5, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#B98A4E';
+    ctx.beginPath(); ctx.arc(sx - 2, sy - 2.5, 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx + 1.5, sy - 0.5, 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx - 0.5, sy - 4, 0.8, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }
 // 窗台小花园（round 45）：场景卡右下角贴边摆 2 只小陶盆（x=300/333 一带，避开左下 round 41 节气小物、
 //   台词条、右侧物件热点、门口小纸条、来客小菇）。空盆位虚线暗示可埋种；有盆按档位画芽/叶/苞/花；
@@ -11836,8 +11952,17 @@ function drawShopPanel(t) {
   drawMushroom(pvX + pvW / 2, pvY + pvH * 0.78, 0.42, capById(state.active || 'blue'), t, { mood: 'calm' });
   ctx.restore();
   rr(pvX, pvY, pvW, pvH, 14); ctx.strokeStyle = '#EADCC8'; ctx.lineWidth = 1; ctx.stroke();
-  // 自行绘制可拖拽物件（读 placedDecos 新格式，带旋转）
+  // 布置主题（round 53）：已摆物件组合命中主题时，预览区左上角亮一个小胶囊 + 一句软提示。
+  // 纯软提示：无热点、无奖励、不进存档——只读 placedDecos。放左上角与右下「一键归位」（223,cardY+166）不同侧，
+  // 也不盖预览区中央蘑菇（pvX+pvW/2）与各物件拖动主路径。
   var placed = placedDecos();
+  var theme = placed.length ? decoThemeName() : null;
+  if (theme) {
+    fillRR(pvX + 8, pvY + 8, 74, 18, 9, '#FFF9E7', '#EFE3C6', 1);
+    text('✦ ' + theme.name, pvX + 45, pvY + 19, 8.5, '#8A6A3C', 'center', 'bold');
+    text(fitText(theme.line, 118, 8), pvX + 10, pvY + 34, 8, '#B0A99A', 'left');
+  }
+  // 自行绘制可拖拽物件（读 placedDecos 新格式，带旋转）
   text('已摆放 ' + placed.length + '/' + DECO_MAX + ' 件 · 拖动小物件摆位置', 287, cardY + 54, 8.5, C.ink2, 'right');
   var pvS = Math.max(0.5, Math.min(1.15, pvW / 343));
   for (var pi = 0; pi < placed.length; pi++) {
