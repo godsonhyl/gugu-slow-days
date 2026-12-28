@@ -372,6 +372,30 @@ var IDLE_MOOD_PREF = {
   miss: ['look', 'listen', 'blink', 'sway']
 };
 
+// ---------- 当下情绪气泡（round 24）----------
+// 安静时偶尔自己冒一句碎碎念，轻气泡不弹层、点它才接话。纯首页生命感，不进存档/分享卡/图鉴/snapshot。
+// 按 liveMood 的 key 分组，每池 3~4 句 ≤12 字；再加一个 idle 通用池。
+var MOOD_BUBBLE_LINES = {
+  sleepy:  ['有点困了…', '眼皮重重的', '想再赖一会儿', '帽尖沉沉的'],
+  curious: ['想出去看看', '外面有什么呀', '风吹得好远', '想数数云朵'],
+  happy:   ['今天好亮呀', '帽尖暖暖的', '想蹦一下下', '心情软软的'],
+  miss:    ['好想见你呀', '竖着耳朵等', '你什么时候来', '门口风轻了'],
+  calm:    ['发一会儿呆', '风很轻很轻', '就这样慢慢吧', '什么都不想'],
+  idle:    ['嗯…慢一点', '日子软软的', '帽尖凉凉的']
+};
+// 点气泡后的接话回应池：按 mood key 3 句 ≤16 字
+var MOOD_BUBBLE_RESPOND = {
+  sleepy:  ['那再陪它赖一会儿', '轻轻盖好小被子', '嘘，别吵它'],
+  curious: ['好呀，去看看吧', '慢慢走，别摔啦', '带上小帽子再出门'],
+  happy:   ['好呀，一起蹦一下', '帽尖分你一点暖', '笑得真好看'],
+  miss:    ['它在等你呢', '快摸摸它的头', '它一直竖着耳朵听'],
+  calm:    ['就这样慢慢来', '发呆也很好呀', '陪着它一起慢'],
+  idle:    ['嗯，慢一点也好', '软软的一天', '菇菇在呢']
+};
+// 气泡节奏：约 22 秒一拍（同一天同时段同设备一拍内一致冒或不冒），生命 ≈4.5 秒
+var BUBBLE_INTERVAL = 22;
+var BUBBLE_LIFE = 4.5;
+
 var LIFE_EVENTS = [
   { title: '捡到一片银杏叶', line: '夹进便签本里，颜色像一小块太阳' },
   { title: '小松鼠来串门', line: '分了它半颗松果，它开心地转了三圈' },
@@ -1307,6 +1331,41 @@ function liveMood(si, skipTransient) {
   }
   var face = slot.mKey || 'calm';
   return { key: face, label: slot.mood, face: face, why: slot.act };
+}
+// ---------- 当下情绪气泡：触发判定（round 24） ----------
+// 安静时每隔 BUBBLE_INTERVAL 秒按确定性哈希冒一个气泡；手势冻结期不冒。
+// 同一天同一时段同一拍（Math.floor(t/BUBBLE_INTERVAL)）同设备一致冒或不冒，避免每开乱跳。
+// 强烈情绪事件（想你 / 好客）期间不冒——台词条已替它说话；满足/开心等软情绪仍可以冒。
+function moodBubbleDue(t, si) {
+  if (ui.lifted || ui.liftDrop || ui.holding || (ui.hugGlow > 0) || (ui.petGlow > 0)) return false;
+  var ms = liveMood(si, true);
+  // 强烈情绪事件让位给台词条：「想你」和「好客」期间不冒（其余 ev 软情绪照常）
+  if (ms.ev && (ms.key === 'miss' || ms.label === '好客')) return false;
+  var beat = Math.floor(t / BUBBLE_INTERVAL);
+  var h = hashStr(todayKey() + '|bubble|' + si + '|' + beat);
+  // 一拍内约 1/2 概率冒（哈希末位 < 2/4），保证不每拍都冒、又不至于太稀
+  return (h % 4) < 2;
+}
+// 选一句气泡文案：按 mood key 从 MOOD_BUBBLE_LINES 池里确定性挑（同天同时段同次序一致）
+function moodBubbleLine(si, key) {
+  var pool = MOOD_BUBBLE_LINES[key] || MOOD_BUBBLE_LINES.idle;
+  var beat = Math.floor(anim.t / BUBBLE_INTERVAL);
+  return pool[hashStr(todayKey() + '|bubbleline|' + si + '|' + key + '|' + beat) % pool.length];
+}
+// 点气泡接话：按 mood key 从 MOOD_BUBBLE_RESPOND 确定性挑一句 toast，轻摸反馈 + 清气泡
+function respondBubble() {
+  var b = ui.moodBubble;
+  if (!b) return;
+  var pool = MOOD_BUBBLE_RESPOND[b.key] || MOOD_BUBBLE_RESPOND.idle;
+  var pc = (state && state.petCount) || 0;
+  var line = pool[hashStr('bubbleRespond|' + todayKey() + '|' + b.key + '|' + pc) % pool.length];
+  showToast(line);
+  ui.petGlow = 2.0;
+  var bx = b.x, by = b.y;
+  burst(bx, by - 6, '#F5D98B', 8);
+  playSfx('tap');
+  buzz('light');
+  ui.moodBubble = null;
 }
 // 离开期见闻补录：把没打开的那些天里小菇自己过的小事收成一张「你错过的事」
 function missedDigest(fromDay, todayDay) {
@@ -3498,6 +3557,59 @@ function walkLine(t, si, moodKey, weatherKey) {
   if (!pool || !pool.length) return null;
   var base = hashStr('walkline|' + todayKey() + '|' + si + '|' + wk);
   return pool[base % pool.length];
+}
+// ---------- 当下情绪气泡：绘制 + 冒泡驱动（round 24） ----------
+// 轻气泡：半透明白底圆角小气泡 + 小尖角指向蘑菇，文字 9.5px，淡入淡出随生命值。
+// 不注册全屏热点、不弹层、不打断；气泡显示期注册一个小热点（气泡 bbox ±4px），
+// 必须在 petHot 之后注册（hit() 逆序命中后注册的赢），点气泡接话优先于摸菇。
+// 每帧复用 ui.moodBubble 单对象只改字段（零分配）；measureText 宽度只在换句时算一次缓存到 b.w。
+function drawHomeMoodBubble(t, si, mx, my, ms, cardY) {
+  if (ui.lifted || ui.liftDrop) { ui.moodBubble = null; return; }
+  var b = ui.moodBubble;
+  // 该冒新的了吗：只在当前气泡已结束 / 还没有时判定。
+  // 关键守门：只有「上一拍已结束（lastBubbleBeat < 当前 beat）且当前 beat 还没冒过」时才判冒，
+  // 避免气泡 t 到 0 清空后同一拍内立刻重冒（会导致 bubble.t 在 frame 衰减清空后被 drawHomeMoodBubble
+  // 立刻重置回 BUBBLE_LIFE，永不清空）。
+  var curBeat = Math.floor(t / BUBBLE_INTERVAL);
+  if (!b && ui.lastBubbleBeat < curBeat) {
+    if (moodBubbleDue(t, si)) {
+      var mk = liveMood(si, true);
+      var bk = MOOD_BUBBLE_LINES[mk.key] ? mk.key : 'idle';
+      ui.moodBubble = b = { line: moodBubbleLine(si, bk), key: bk, t: BUBBLE_LIFE, w: 0, x: mx, y: my - 78 * ms };
+      ctx.font = 'normal 9.5px ' + FONT;
+      b.w = clamp(ctx.measureText(b.line).width + 24, 46, 172);
+    }
+    ui.lastBubbleBeat = curBeat;
+  }
+  if (!b) { return; }
+  // 气泡跟随蘑菇头顶（走位后 mx,my 已是当前位置）
+  var bx = mx, by = my - 78 * ms;
+  var bw = b.w || 80;
+  // 注意：只更新位置坐标，不要重置 b.t（t 由 frame() 衰减块独占管理，否则会永不清空）
+  b.x = bx; b.y = by;
+  // 淡入淡出：前 0.4s 淡入、末 0.6s 淡出、中间满
+  var age = BUBBLE_LIFE - b.t;
+  var fade = 1;
+  if (age < 0.4) fade = age / 0.4;
+  else if (b.t < 0.6) fade = b.t / 0.6;
+  ctx.save();
+  ctx.globalAlpha = clamp(fade, 0, 1) * 0.92;
+  // 半透明白底圆角小气泡（带小尖角指向蘑菇）
+  var bxx = bx - bw / 2;
+  var byy = by - 22;
+  fillRR(bxx, byy, bw, 22, 11, 'rgba(255,253,249,0.94)', '#EBDFD1', 1);
+  ctx.fillStyle = 'rgba(255,253,249,0.94)';
+  ctx.beginPath();
+  ctx.moveTo(bx - 4, byy + 22);
+  ctx.lineTo(bx + 4, byy + 22);
+  ctx.lineTo(bx, byy + 22 + 5);
+  ctx.closePath(); ctx.fill();
+  text(b.line, bx, byy + 11, 9.5, C.ink, 'center');
+  ctx.restore();
+  // 气泡小热点：只在气泡生命期内注册（ bbox ±4px ），后注册 → 逆序命优先于 petHot
+  addHot(bxx - 4, byy - 4, bw + 8, 22 + 8 + 5, function () { respondBubble(); });
+  // 标记气泡热点：让测试与未来路由能识别它（非 isPet、非全屏），与 petHot 区分
+  hotspots[hotspots.length - 1].isBubble = true;
 }
 function newId(prefix) {
   return (prefix || '') + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
@@ -5718,7 +5830,12 @@ var ui = {
   // walkState = { fromSpot, toSpot, t0, phase, progress }
   //   phase: 'hold' 停留在 toSpot | 'walk' 从 fromSpot 走向 toSpot
   //   progress ∈ [0,1]：walk 相的插值进度；hold 相为停留比例
-  walkState: { fromSpot: null, toSpot: null, t0: 0, phase: 'hold', progress: 0 }
+  walkState: { fromSpot: null, toSpot: null, t0: 0, phase: 'hold', progress: 0 },
+  // 当下情绪气泡（round 24）：{line,key,t,w,x,y} 纯视觉不进存档；t 剩余生命秒按 dt 衰减，归零清空
+  moodBubble: null,
+  // 上一拍冒过气泡的 beat（Math.floor(t/BUBBLE_INTERVAL)），用于守门「一拍只冒一次」，
+  // 防止气泡 t 到 0 清空后同拍立刻重冒（会导致 bubble.t 被 drawHomeMoodBubble 重置永不清空）
+  lastBubbleBeat: -1
 };
 var particles = [];
 var anim = { t: 0, blink: 0, heart: 0 };
@@ -6886,6 +7003,9 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
   // 多只同屏：已收集超过 1 只时，主菇旁补画最多 2 只「伙伴小菇」溜达待机。
   // 纯视觉生命感：无热点、不挡来客/今日一问位置；主菇被拎起时伙伴照常留守原地。
   drawHomeBuddies(t, si, mx, my, ms, cardY);
+  // 当下情绪气泡（round 24）：安静时蘑菇头顶冒一句碎碎念，轻气泡，点它才接话。
+  // 画在 drawHomeBuddies 之后、drawHomeAwaitNote 之前；气泡热点在 petHot 之后注册（逆序命优先）。
+  drawHomeMoodBubble(t, si, mx, my, ms, cardY);
   // 离线时间胶囊（round 22）：未读时蘑菇脚边画一张小纸条 + 呼吸红点；读过后收进面板不再悬浮
   drawHomeAwaitNote(t, mx, my, ms, cardY);
 }
@@ -10290,6 +10410,11 @@ function frame() {
   if (ui.liftDrop) {
     ui.liftDrop.t += dt;
     if (ui.liftDrop.t > 0.32) ui.liftDrop = null;
+  }
+  // 当下情绪气泡生命衰减（round 24）：独立新衰减块，按 dt 递减到 0 清空（照 touchFx 衰减模式）
+  if (ui.moodBubble) {
+    ui.moodBubble.t -= dt;
+    if (ui.moodBubble.t <= 0) ui.moodBubble = null;
   }
 
   if (ui.boxPhase === 'shake') {
