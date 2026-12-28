@@ -70,6 +70,18 @@
       getContext: function () {
         if (!ctx) ctx = makeCtxProxy(function () { return bridge.realCanvas && bridge.realCanvas.getContext('2d'); });
         return ctx;
+      },
+      // 壳模式分享预览图：透传页面 <canvas type="2d"> 节点的 toTempFilePathSync，
+      // 让 game.js 的 shareImage() 能截到当前游戏帧作为转发卡预览图。
+      // 云端小程序预览里离屏画布 toTempFilePathSync 不可用，但页面 live canvas 节点原生支持；
+      // 分享由用户点按钮触发（onReady 已跑、realCanvas 已接管），调用时机安全。
+      toTempFilePathSync: function (opts) {
+        try {
+          if (bridge.realCanvas && typeof bridge.realCanvas.toTempFilePathSync === 'function') {
+            return bridge.realCanvas.toTempFilePathSync(opts || {});
+          }
+        } catch (e) {}
+        return '';
       }
     };
     return c;
