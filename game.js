@@ -134,6 +134,12 @@ var WALK_WEATHER_LINES = {
   rain:  ['它把小伞收了收，靠着屋檐打盹', '雨声里慢慢挪到干一点的地方'],
   fog:   ['雾蒙蒙的，挪到近处才看清', '它贴着熟悉的东西慢慢走']
 };
+// 坐蒲团碎碎念（round 30）：停留相坐在软蒲团上时偶数拍的台词池
+var SIT_LINES = [
+  '蒲团软软的，正合适',
+  '坐下来，脚趾头都是暖的',
+  '就用这个姿势待一会儿'
+];
 
 var QUICK_NOTES = [
   '今天也要慢慢来呀',
@@ -822,6 +828,21 @@ var DECOS = [
   { id: 'flowerbed', name: '小花坛',   dup: true, line: '把重复的小菇种成了花' }
 ];
 var DECO_MAX = 4;
+// 首页小物件 tap 台词（round 30）：每款已摆物件 2 句软回应，hashStr 确定性选，收益恒等。
+var DECO_TAP_LINES = {
+  windchime: ['叮——风替你按的门铃', '今天的风也来打招呼啦'],
+  lamp:      ['路过的夜，都被它照亮一点', '灯芯软软地眨了下眼'],
+  mailbox:   ['里面睡着几封小纸条', '信箱闻起来有阳光味'],
+  swing:     ['想在上面晃到天黑', '秋千记住了每个夏天'],
+  cushion:   ['坐一下，把重心交给它', '软软的，谁坐谁知道'],
+  birdhouse: ['鸟窝里垫着三根软羽毛', '小鸟回来了，坐下聊聊'],
+  teapot:    ['茶要凉了，快趁热', '咕嘟咕嘟，在等你'],
+  umbrella:  ['淋过雨的伞会记住雨声', '伞下留了一小片晴天'],
+  calendar:  ['下一页又是新的一天', '日子被它记着呢'],
+  lantern:   ['夜的角落有一团暖光', '灯笼里住着萤火虫'],
+  plaque:    ['木牌上的愿望在发芽', '轻轻碰了一下心事'],
+  flowerbed: ['花瓣上停着今天的风', '这里藏着一整个季节']
+};
 function decoById(id) {
   for (var i = 0; i < DECOS.length; i++) if (DECOS[i].id === id) return DECOS[i];
   return null;
@@ -1080,12 +1101,27 @@ function drawDecoLayer(x, y, w, h, t) {
     ctx.restore();
   }
 }
+// 小物件环境（round 30）：只在首页绘制期间挂上（钟点 / 主菇像素位置 / 场景卡宽），
+// drawHome 画完置回 null。物件绘制据此反应；非首页调用方（分享卡 / 图鉴 / 杂货铺缩略图）
+// 看到 null → 与历史版本逐字节一致。零分配：DECO_ENV 指向 _decoEnvCache 单对象复用。
+var DECO_ENV = null;
+var _decoEnvCache = { hour: 0, mx: 0, my: 0, w: 0 };
+// 傍晚判定：当前时段进入日落及以后（slotIndex>=5）或真实钟点 ≥17
+function decoEnvEvening() {
+  return !!(DECO_ENV && (slotIndex(DECO_ENV.hour) >= 5 || DECO_ENV.hour >= 17));
+}
 function drawDecoItem(x, y, s, id, t) {
   ctx.save();
   if (id === 'windchime') {
     fillRR(x - 1.5 * s, y - 46 * s, 3 * s, 26 * s, 1.5 * s, '#B08A5E');
+    // 风联动（round 30）：雨天/多云风大，摆幅 ×1.8（6→11）；晴/雾原样。仅首页启用。
+    var wcSwing = 6 * s;
+    if (DECO_ENV) {
+      var wck = todayWeather().k;
+      if (wck === 'rain' || wck === 'cloud') wcSwing = 11 * s;
+    }
     for (var i = 0; i < 3; i++) {
-      var ang = Math.sin(t * 1.6 + i * 1.9) * 6 * s;
+      var ang = Math.sin(t * 1.6 + i * 1.9) * wcSwing;
       ctx.strokeStyle = '#B08A5E'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, y - 20 * s); ctx.lineTo(x + ang, y - 4 * s); ctx.stroke();
       ctx.fillStyle = i % 2 ? '#F5D98B' : '#F2C7C0';
@@ -1093,16 +1129,29 @@ function drawDecoItem(x, y, s, id, t) {
     }
   } else if (id === 'lamp') {
     fillRR(x - 1.5 * s, y - 34 * s, 3 * s, 34 * s, 1.5 * s, '#8A7355');
-    ctx.fillStyle = '#FFE9A8';
+    var lampEvening = decoEnvEvening();
+    ctx.fillStyle = lampEvening ? '#FFD98A' : '#FFE9A8';
     ctx.beginPath(); ctx.arc(x, y - 38 * s, 7 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.25 + 0.1 * Math.sin(t * 2);
-    ctx.beginPath(); ctx.arc(x, y - 38 * s, 13 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = lampEvening ? (0.3 + 0.12 * Math.sin(t * 2)) : (0.25 + 0.1 * Math.sin(t * 2));
+    ctx.beginPath(); ctx.arc(x, y - 38 * s, lampEvening ? 18 * s : 13 * s, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
+    if (lampEvening) { // 傍晚亮灯（round 30）：两条短光晕线
+      ctx.strokeStyle = '#FFD98A'; ctx.lineWidth = 1 * s;
+      ctx.beginPath();
+      ctx.moveTo(x - 20 * s, y - 34 * s); ctx.lineTo(x - 14 * s, y - 34 * s);
+      ctx.moveTo(x + 14 * s, y - 34 * s); ctx.lineTo(x + 20 * s, y - 34 * s);
+      ctx.stroke();
+    }
   } else if (id === 'mailbox') {
     fillRR(x - 8 * s, y - 20 * s, 16 * s, 20 * s, 5 * s, '#E8A98F', '#C8836A', 1 * s);
     fillRR(x - 3 * s, y - 15 * s, 6 * s, 4 * s, 2 * s, '#FFF9EC');
     ctx.fillStyle = '#D26E66';
     ctx.beginPath(); ctx.moveTo(x - 9 * s, y - 20 * s); ctx.quadraticCurveTo(x, y - 30 * s, x + 9 * s, y - 20 * s); ctx.closePath(); ctx.fill();
+    if (DECO_ENV && unreadLetters() > 0) { // 有未读信（round 30）：箱顶竖一面小红旗
+      fillRR(x + 3 * s, y - 30 * s, 1.5 * s, 5 * s, 0.75 * s, '#8A7355');
+      ctx.fillStyle = '#E8837A';
+      ctx.beginPath(); ctx.moveTo(x + 4.5 * s, y - 30 * s); ctx.lineTo(x + 11 * s, y - 28 * s); ctx.lineTo(x + 4.5 * s, y - 26 * s); ctx.closePath(); ctx.fill();
+    }
   } else if (id === 'swing') {
     ctx.strokeStyle = '#B08A5E'; ctx.lineWidth = 1.5 * s;
     ctx.beginPath(); ctx.moveTo(x - 18 * s, y - 50 * s); ctx.lineTo(x - 6 * s, y); ctx.stroke();
@@ -1110,8 +1159,22 @@ function drawDecoItem(x, y, s, id, t) {
     var sw = Math.sin(t * 1.2) * 5 * s;
     fillRR(x - 10 * s + sw, y - 2 * s, 20 * s, 4 * s, 1.5 * s, '#D9B98E');
   } else if (id === 'cushion') {
-    fillRR(x - 12 * s, y - 9 * s, 24 * s, 10 * s, 5 * s, '#F2C7C0', '#DDA9A0', 1 * s);
-    fillRR(x - 10 * s, y - 13 * s, 20 * s, 8 * s, 4 * s, '#F8DCD6');
+    // 蒲团（round 30）：主菇走近（<55px）时轻微压扁 + 冒一颗小心心；仅首页（依赖 DECO_ENV 位置）
+    var cuNear = false;
+    if (DECO_ENV) {
+      var ddx = (DECO_ENV.mx || 0) - x, ddy = (DECO_ENV.my || 0) - y;
+      cuNear = (ddx * ddx + ddy * ddy) < 55 * 55;
+    }
+    if (cuNear) {
+      fillRR(x - 12 * s, y - 7.5 * s, 24 * s, 8.5 * s, 4.5 * s, '#F2C7C0', '#DDA9A0', 1 * s);
+      fillRR(x - 10 * s, y - 11.5 * s, 20 * s, 7 * s, 3.5 * s, '#F8DCD6');
+      ctx.fillStyle = 'rgba(240,166,190,0.9)';
+      ctx.beginPath();
+      ctx.arc(x + 15 * s, y - 17 * s, 2.2 * s, 0, Math.PI * 2); ctx.fill();
+    } else {
+      fillRR(x - 12 * s, y - 9 * s, 24 * s, 10 * s, 5 * s, '#F2C7C0', '#DDA9A0', 1 * s);
+      fillRR(x - 10 * s, y - 13 * s, 20 * s, 8 * s, 4 * s, '#F8DCD6');
+    }
   } else if (id === 'birdhouse') {
     fillRR(x - 4 * s, y - 30 * s, 3 * s, 30 * s, 1.5 * s, '#8A7355');
     fillRR(x - 9 * s, y - 48 * s, 18 * s, 18 * s, 3 * s, '#E8C99B', '#C9A476', 1 * s);
@@ -1125,8 +1188,11 @@ function drawDecoItem(x, y, s, id, t) {
     ctx.beginPath(); ctx.arc(x + 12 * s, y - 8 * s, 5 * s, -1.2, 1.2); ctx.stroke();
     ctx.globalAlpha = 0.5;
     ctx.fillStyle = '#FFFFFF';
-    for (var k = 0; k < 2; k++) {
-      var py = y - 18 * s - k * 8 * s - ((t * 6) % 8) * s;
+    // 晨间（round 30）：上午时段蒸汽 3 颗、升得更快；其余时段原样 2 颗。
+    var tpN = 2, tpV = 6;
+    if (DECO_ENV && (slotIndex(DECO_ENV.hour) === 0 || slotIndex(DECO_ENV.hour) === 1)) { tpN = 3; tpV = 9; }
+    for (var k = 0; k < tpN; k++) {
+      var py = y - 18 * s - k * 8 * s - ((t * tpV) % 8) * s;
       ctx.beginPath(); ctx.arc(x + Math.sin(t * 2 + k) * 3 * s, py, 2.5 * s, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -1144,8 +1210,9 @@ function drawDecoItem(x, y, s, id, t) {
     fillRR(x - 1 * s, y - 46 * s, 2 * s, 10 * s, 1 * s, '#B08A5E');
     ctx.fillStyle = '#F5A25B';
     ctx.beginPath(); ctx.ellipse(x, y - 28 * s, 9 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.25 + 0.1 * Math.sin(t * 2.4);
-    ctx.beginPath(); ctx.arc(x, y - 28 * s, 16 * s, 0, Math.PI * 2); ctx.fill();
+    var lnEvening = decoEnvEvening();
+    ctx.globalAlpha = lnEvening ? (0.3 + 0.14 * Math.sin(t * 3.2)) : (0.25 + 0.1 * Math.sin(t * 2.4));
+    ctx.beginPath(); ctx.arc(x, y - 28 * s, lnEvening ? 22 * s : 16 * s, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     fillRR(x - 3 * s, y - 18 * s, 6 * s, 3 * s, 1 * s, '#E8837A');
   } else if (id === 'plaque') {
@@ -1153,10 +1220,51 @@ function drawDecoItem(x, y, s, id, t) {
     text('愿', x, y - 20 * s, 11 * s, '#8A7355', 'center', 'bold');
   } else if (id === 'flowerbed') {
     fillRR(x - 15 * s, y - 8 * s, 30 * s, 9 * s, 4 * s, '#C9A476', '#B08A5E', 1 * s);
-    var cols = ['#E8837A', '#F5D98B', '#F2C7C0'];
-    for (var fl = 0; fl < 3; fl++) {
-      ctx.fillStyle = cols[fl];
-      ctx.beginPath(); ctx.arc(x - 8 * s + fl * 8 * s, y - 11 * s - Math.sin(t * 1.5 + fl) * 1.5 * s, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+    if (!DECO_ENV) {
+      // 非首页（分享卡/图鉴/杂货铺缩略图）：历史原样三朵花
+      var cols = ['#E8837A', '#F5D98B', '#F2C7C0'];
+      for (var fl = 0; fl < 3; fl++) {
+        ctx.fillStyle = cols[fl];
+        ctx.beginPath(); ctx.arc(x - 8 * s + fl * 8 * s, y - 11 * s - Math.sin(t * 1.5 + fl) * 1.5 * s, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      // 四季花坛（round 30）：按月份确定性换装，只看月份 + t 呼吸，不引入随机
+      var fm = new Date().getMonth() + 1;
+      if (fm >= 3 && fm <= 5) {
+        // 春：5 朵盛开
+        var fcols = ['#E8837A', '#F5D98B', '#F2C7C0', '#E8A98F', '#F0C9A0'];
+        for (var fs = 0; fs < 5; fs++) {
+          ctx.fillStyle = fcols[fs];
+          ctx.beginPath(); ctx.arc(x - 12 * s + fs * 6 * s, y - 11 * s - Math.sin(t * 1.5 + fs) * 1.5 * s, 3.2 * s, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (fm >= 6 && fm <= 8) {
+        // 夏：绿叶茂盛、只留一朵花
+        ctx.fillStyle = '#7FAF86';
+        for (var lg = 0; lg < 5; lg++) {
+          ctx.beginPath(); ctx.ellipse(x - 12 * s + lg * 6 * s, y - 12 * s - Math.sin(t * 1.2 + lg) * 1 * s, 2.6 * s, 4 * s, 0.6 + lg * 0.2, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = '#F5D98B';
+        ctx.beginPath(); ctx.arc(x + 2 * s, y - 13 * s, 3 * s, 0, Math.PI * 2); ctx.fill();
+      } else if (fm >= 9 && fm <= 11) {
+        // 秋：暖棕橘落叶点缀
+        var lcols = ['#E8A26B', '#C97B4A', '#D9B98E'];
+        for (var lf = 0; lf < 3; lf++) {
+          ctx.fillStyle = lcols[lf];
+          ctx.beginPath();
+          ctx.moveTo(x - 9 * s + lf * 9 * s, y - 16 * s - Math.sin(t * 1.1 + lf) * 2 * s);
+          ctx.quadraticCurveTo(x - 5 * s + lf * 9 * s, y - 9 * s, x - 9 * s + lf * 9 * s, y - 9 * s);
+          ctx.quadraticCurveTo(x - 13 * s + lf * 9 * s, y - 9 * s, x - 9 * s + lf * 9 * s, y - 16 * s - Math.sin(t * 1.1 + lf) * 2 * s);
+          ctx.fill();
+        }
+      } else {
+        // 冬：只剩两颗小嫩芽
+        ctx.strokeStyle = '#7FAF86'; ctx.lineWidth = 1.5 * s;
+        ctx.beginPath(); ctx.moveTo(x - 6 * s, y - 8 * s); ctx.lineTo(x - 6 * s, y - 13 * s); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x + 6 * s, y - 8 * s); ctx.lineTo(x + 6 * s, y - 12 * s); ctx.stroke();
+        ctx.fillStyle = '#A0C89A';
+        ctx.beginPath(); ctx.arc(x - 6 * s, y - 14 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x + 6 * s, y - 13 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -3524,13 +3632,37 @@ function walkTarget(si, moodKey, weatherKey) {
 //   sx = 16 + x*343,  sy = cardY + 30 + y*(cardH-60)
 // 与 drawHome 的场景卡 drawScene(16, cardY, 343, cardH, ...) 对齐，留 30px 顶/底边距避开状态胶囊与底部互动栏。
 // 零分配：两个调用者（walkPos 内部）共用 _walkFrom/_walkTo 缓存对象，本函数只写字段。
+// 蒲团联动（round 30）：摆了软蒲团时 mat 落脚点挪到蒲团脚下（drawDecoLayer 同款映射），
+//   clamp 进场景卡内 ≥30px 边距；没蒲团时 mat 保持表内默认。
 var _walkFrom = { x: 187, y: 0 };
 var _walkTo = { x: 187, y: 0 };
+function walkDecoCushion() {
+  if (!Array.isArray(state.deco)) return null;
+  for (var i = 0; i < state.deco.length; i++) {
+    var d = state.deco[i];
+    if (d && d.id === 'cushion') {
+      // 普通件需拥有、gift 件无需拥有（placedDecos 同款口径）
+      var owned = d.gift || (Array.isArray(state.decoOwned) && state.decoOwned.indexOf('cushion') >= 0);
+      if (!owned) return null;
+      return d;
+    }
+  }
+  return null;
+}
 function walkSpotPos(spot, cardY, cardH, out) {
   var o = out || _walkFrom;
   if (!spot) { o.x = 187; o.y = cardY + cardH * 0.56; return o; }
   o.x = 16 + spot.x * 343;
   o.y = cardY + 30 + spot.y * (cardH - 60);
+  if (spot.k === 'mat') {
+    var cu = walkDecoCushion();
+    if (cu) {
+      o.x = 16 + (0.08 + (typeof cu.x === 'number' ? cu.x : 0.5) * 0.84) * 343;
+      o.y = cardY + (0.3 + (typeof cu.y === 'number' ? cu.y : 0.5) * 0.6) * cardH + 18;
+      o.x = clamp(o.x, 16 + 30, 16 + 343 - 30);
+      o.y = clamp(o.y, cardY + 30, cardY + cardH - 30);
+    }
+  }
   return o;
 }
 // easeInOut（三次方）：t<0.5 → 4t^3，否则 1 - pow(-2t+2,3)/2。纯函数，不分配。
@@ -3635,6 +3767,10 @@ function walkLine(t, si, moodKey, weatherKey) {
   }
   var beat = Math.floor(t / IDLE_PERIOD);
   if (beat % 2 !== 0) return null;
+  // 坐蒲团（round 30）：停留相脚下是 mat 且摆了软蒲团 → 优先说坐垫句（不打断：null 走原有逻辑）
+  if (st.spot && st.spot.k === 'mat' && walkDecoCushion()) {
+    return SIT_LINES[hashStr('sit|' + todayKey() + '|' + si) % SIT_LINES.length];
+  }
   var pool = WALK_WEATHER_LINES[wk];
   if (!pool || !pool.length) return null;
   var base = hashStr('walkline|' + todayKey() + '|' + si + '|' + wk);
@@ -6540,11 +6676,15 @@ function drawMushroom(cx, cy, s, cap, t, opts) {
     }
   }
 
+  // 坐蒲团（round 30）：停留相坐在软蒲团上时整只压扁（scaleY 0.86）并底部对齐；
+  // 与 walk/touch/easter 变换叠加共存；分享卡不传 sit，不泄漏。
+  var sitY = (opts.sit && !(opts.lifted || opts.liftDrop || opts.hug)) ? 0.86 : 1;
+
   ctx.save();
   if (easterAlpha < 1) ctx.globalAlpha = easterAlpha;
-  ctx.translate(cx, cy + floatY + idleHop + walkBob);
+  ctx.translate(cx, cy + floatY + idleHop + walkBob + (sitY < 1 ? (1 - sitY) * 48 * s : 0));
   if (easterRot || idleTilt || walkSway) ctx.rotate(easterRot + idleTilt + walkSway);
-  ctx.scale(s * breath * tzScaleX * easterScale, s * breath * idleStretch * tzScaleY * easterScaleY2 * easterScale);
+  ctx.scale(s * breath * tzScaleX * easterScale, s * breath * idleStretch * tzScaleY * easterScaleY2 * easterScale * sitY);
 
   // 影子
   ctx.fillStyle = 'rgba(74,59,50,0.12)';
@@ -7029,8 +7169,19 @@ function drawHome(t) {
 
   var cardY = 84;
   var cardH = Math.min(286, Math.max(220, H - 410));
+  // 小物件环境（round 30）：drawScene 里 drawDecoLayer 画物件时已需要主菇位置/钟点，
+  // 故在 drawScene 之前挂上 DECO_ENV（指向 _decoEnvCache 复用对象，零分配）。
+  // walkPos 此刻返回的位置与随后 drawHomeSceneCard 再算的位置一致（同一 t、同一状态，幂等）。
+  var _mood0 = liveMood(si);
+  var _wp0 = walkPos(t, si, _mood0.key, todayWeather().k, cardY, cardH);
+  DECO_ENV = _decoEnvCache;
+  _decoEnvCache.hour = now.getHours();
+  _decoEnvCache.mx = _wp0.x;
+  _decoEnvCache.my = _wp0.y;
+  _decoEnvCache.w = 343;
   drawScene(16, cardY, 343, cardH, slot.scene, t);
-  var moodState = liveMood(si);
+  DECO_ENV = null; // 物件已画完，复位避免泄漏给非首页调用方
+  var moodState = _mood0;
   var idleAct = idleActAt(si, moodState.key, t);
   // 状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
   drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct);
@@ -7100,6 +7251,27 @@ function drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, i
   mx = _wp.x;
   my = _wp.y;
   drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY);
+  // 首页小物件可点（round 30）：摆进菇窝的物件各有软台词；只在首页且无面板时响应。
+  // 收益恒等：不加菇币/亲近度，只 showToast + tap 音 + 轻震 + 6 粒子。
+  // 热点在摸菇热点之后注册；物件位置与 drawDecoLayer 同款映射，中心 ±25px。
+  if (ui.panel === '' && !ui.milestone) {
+    var placedNow = placedDecos();
+    for (var pi = 0; pi < placedNow.length; pi++) {
+      var pd = placedNow[pi];
+      var pdx = 16 + (0.08 + pd.x * 0.84) * 343;
+      var pdy = cardY + (0.3 + pd.y * 0.6) * cardH + 18;
+      (function (did, hx, hy) {
+        addHot(hx - 25, hy - 25, 50, 50, function () {
+          var pool = DECO_TAP_LINES[did];
+          if (!pool || !pool.length) return;
+          showToast(pool[hashStr('decotap|' + todayKey() + '|' + did + '|' + (state.petCount || 0)) % pool.length]);
+          playSfx('tap');
+          buzz('light');
+          burst(hx, hy - 16, '#F5D98B', 6);
+        });
+      })(pd.id, pdx, pdy);
+    }
+  }
 }
 // 场景卡里的小菇 + 摸摸互动 + 来客小菇 + 今日一问入口
 function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, cardY) {
@@ -7146,7 +7318,9 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
     walk: walkProg,
     // 隐藏彩蛋瞬时反馈（round 25）：只在首页主菇传，分享卡/图鉴/合影不传不泄漏
     easter: ui.easterFx ? ui.easterFx.pose : '',
-    easterT: ui.easterFx ? clamp(ui.easterFx.t, 0, 1.4) : 0
+    easterT: ui.easterFx ? clamp(ui.easterFx.t, 0, 1.4) : 0,
+    // 坐蒲团（round 30）：停留相且脚下点是 mat 且摆了软蒲团 → 坐姿；拎起/落地/抱抱时不算
+    sit: (ws && ws.phase !== 'walk' && ws.toSpot && ws.toSpot.k === 'mat' && walkDecoCushion() && !ui.lifted && !ui.liftDrop && !ui.holding && !(ui.hugGlow > 0)) ? 1 : 0
   };
   drawMushroom(px, py, ps, cap, t, outfitToOpts(wearOpts(baseOpts)));
   // 来串门的好友小菇（拎起/落地时不画，避免位置错乱）
