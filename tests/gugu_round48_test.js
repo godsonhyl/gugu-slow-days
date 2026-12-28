@@ -54,7 +54,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   function stepFrame(ms) { if (typeof ms === 'number') g.Date.setFakeNow(g.Date.now() + ms); if (frameCb) { const cb = frameCb; frameCb = null; cb(g.Date.now()); } }
   function fire(arr, ev) { arr.forEach(function (f) { f(ev); }); }
   return { g, th, stepFrame, fire, errs: () => errs, store };

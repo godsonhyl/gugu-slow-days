@@ -64,7 +64,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   // stepFrame(tMs)：传一个目标 Date.now() 毫秒值。注意 frame() 的 dt 被 clamp 到 0.25s，
   // 所以这里从当前 fakeNow 起每步最多推进 250ms，直接跳到目标时间需要多次步进。
   function stepFrame(t) {

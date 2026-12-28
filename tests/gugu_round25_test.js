@@ -47,7 +47,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   // playSfx 收集（无 audio ctx 时静默）
   const origPlaySfx = g.playSfx;
   g.playSfx = function (name) { sfxLog.push(name); if (!g.sfxCtx) return; };

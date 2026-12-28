@@ -64,7 +64,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   function stepFrame(t) {
     while (frameCb) {
       const cur = g.Date.now();

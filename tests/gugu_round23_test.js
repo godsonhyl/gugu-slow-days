@@ -48,7 +48,7 @@ function boot(opts) {
   };
   g.global = g; g.globalThis = g;
   // playSfx 拦截：通过 hack state.sfxOn 关掉它之前，先记一条到 sfxLog
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   // 在 g.state 上加一个简单的 sfx 监听：把 playSfx 名字收集起来
   const origPlaySfx = g.playSfx;
   g.playSfx = function (name) { sfxLog.push(name); if (!g.sfxCtx) return; /* no audio ctx in tests */ };

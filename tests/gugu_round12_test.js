@@ -48,7 +48,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   function stepFrame() { if (frameCb) { const cb = frameCb; frameCb = null; cb(Date.now()); } }
   function fire(arr, ev) { arr.forEach(function (f) { f(ev); }); }
   return { g, th, holdFns, errs: () => errs, stepFrame, fire, buzzes: () => buzzes };

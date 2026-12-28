@@ -4,7 +4,9 @@ const vm = require('vm');
 const path = require('path');
 const { injectRequire } = require('./loader');
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
-const srcText = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8') + "\n" + fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
+const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+const _dataJs = fs.readFileSync(path.join(ROOT, 'src', 'data.js'), 'utf8');
+const srcText = src + "\n" + _dataJs; // 拆分后表在 src/data.js，扫描用拼接源
 
 function makeCtx(counters) {
   const noop = function () {};
@@ -57,7 +59,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   function stepFrame(ms) {
     if (typeof ms === 'number') nowMs += ms;
     if (frameCb) { const cb = frameCb; frameCb = null; cb(nowMs); }

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const root = process.argv[2] || path.resolve(__dirname, '..');
 const acorn = require('./vendor/acorn');
-const files = ['game.js', 'app.js', 'pages/index/index.js', 'open-data/index.js', 'src/data.js', 'src/util.js'];
+const files = ['game.js', 'app.js', 'pages/index/index.js', 'open-data/index.js', 'src/data.js', 'src/util.js', 'src/funcs.js'];
 let bad = 0;
 function check(file) {
   const full = path.join(root, file);

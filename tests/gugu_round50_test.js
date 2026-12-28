@@ -42,7 +42,7 @@ function boot(opts) {
     }
   };
   g.global = g; g.globalThis = g;
-  injectRequire(g, ROOT); vm.runInNewContext(srcText, g, { filename: 'game.js' });
+  injectRequire(g, ROOT); vm.runInNewContext(src, g, { filename: 'game.js' });
   function stepFrame(ms) { if (typeof ms === 'number') { const cur = g.Date.now ? g.Date.now() : Date.now(); g._fnow = cur + ms; } if (frameCb) { const cb = frameCb; frameCb = null; cb(g._fnow || Date.now()); } }
   return { g, stepFrame, errs: () => errs, toastLog: () => toastLog, store };
 }
