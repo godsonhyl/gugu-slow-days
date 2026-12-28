@@ -8408,12 +8408,19 @@ function drawHomeGarden(t, cardY, cardH) {
     }
     ctx.restore();
     // tap 热点（与物件同 gate：面板开/里程碑弹卡时不注册）：
-    // 覆盖花头 + 盆身，但底边严格压在台词条（barY = cardY+cardH-56）之上留出间隙，
-    // 用 hy-22..hy-2 区间（即 gy-22..gy-2，底边 = gy-2 = cardY+cardH-72），与台词条 barY=cardY+cardH-56 留 16px 空隙。
+    // 花盆在右下贴边、花头偏上，但花瓣最高约 gy-16、盆底在 gy+17；
+    // 蘑菇走位会经过窗边（toSpot=window 时 mx≈297），其 petHot 矩形覆盖整片花盆区域。
+    // 由于 hit() 逆序命中、本热点在 petHot 之后注册 → 会偷走摸菇 tap。
+    // 修复：只在「当前走位目标不是 window」时注册盆热点，蘑菇站窗边时不抢摸菇。
+    // 其余情形（door/lamp/mat/grass 落脚点）mx 离盆 ≥30px，petHot 矩形不覆盖盆区，注册安全。
     if (ui.panel === '' && !ui.milestone) {
-      (function (idx, hx, hy) {
-        addHot(hx - 14, hy - 22, 28, 20, function () { gardenTap(idx); });
-      })(i, gx, gy);
+      var _ws = ui.walkState;
+      var _atWindow = _ws && _ws.toSpot && _ws.toSpot.k === 'window';
+      if (!_atWindow) {
+        (function (idx, hx, hy) {
+          addHot(hx - 14, hy - 22, 28, 20, function () { gardenTap(idx); });
+        })(i, gx, gy);
+      }
     }
   }
 }
