@@ -339,7 +339,7 @@ function runGame(opts) {
   }
   // ES5 audit
   const { execFileSync } = require('child_process');
-  try { execFileSync('/opt/node-v24.11.1-linux-x64/bin/node', [path.join(__dirname, 'gugu_es5_audit.js'), ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
+  try { execFileSync(process.execPath, [path.join(__dirname, 'gugu_es5_audit.js'), ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) { assert(false, 'T10 ES5 audit failed: ' + (e.stdout || e.stderr || e.message).split('\n').pop()); }
 }
 

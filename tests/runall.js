@@ -1,6 +1,6 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
-const NODE = '/opt/node-v24.11.1-linux-x64/bin/node';
+const NODE = process.execPath; // 当前 node 可执行文件，跨平台（不再写死 Linux 绝对路径）
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const tests = [
   'gugu_test','gugu_round3_test','gugu_round4_test','gugu_round4_extra','gugu_round4_screens',

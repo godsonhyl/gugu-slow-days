@@ -271,6 +271,8 @@ function quizIdxFor(day) {
   return hashStr('quiz|' + (day || todayKey())) % QUIZ_BANK.length;
 }
 
+// 入参归一化（不读 state/全局；仅当入参缺 acts 时就地补一份默认 {feed,pat,photo}，
+// 供 doGuestAct / drawVisitPanel 直接读写，保持拆分前行为）
 function ensureGuestActs(g) {
   if (!g) return null;
   if (!g.acts || typeof g.acts !== 'object') g.acts = { feed: false, pat: false, photo: false };

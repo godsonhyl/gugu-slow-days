@@ -7,7 +7,6 @@ const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
 const { injectRequire } = require('./loader');
-const NODE = '/opt/node-v24.11.1-linux-x64/bin/node';
 const ROOT = process.argv[2] || path.resolve(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
 const srcText = src;

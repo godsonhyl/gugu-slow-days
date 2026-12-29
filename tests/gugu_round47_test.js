@@ -278,7 +278,7 @@ function boot(opts) {
   assert(snapBlock.indexOf('timeline') < 0, 'T7 todaySnapshot no timeline field');
   // ES5 audit
   try {
-    require('child_process').execFileSync('/opt/node-v24.11.1-linux-x64/bin/node', [path.join(__dirname, 'gugu_es5_audit.js'), ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'gugu_es5_audit.js'), ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     assert(true, 'T7 ES5 audit');
   } catch (e) {
     assert(false, 'T7 ES5 audit failed: ' + (e.stderr || e.message));
