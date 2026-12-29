@@ -17,7 +17,7 @@ var EVENTS = [
   '捡到一片银杏叶', '小松鼠来串门', '云朵像棉花糖', '风带来了咖啡香',
   '遇见一只慢吞吞的蜗牛', '雨停了，地上有小水洼', '口袋里多了一颗小石子',
   '路灯一盏盏亮起来', '晒到了最软的一缕光', '听见远处有人吹口哨',
-  '花盆里冒出了新芽', '今天的月亮很圆'
+  '花盆里冒出新芽', '今天的月亮很圆'
 ];
 var CHALLENGES = {
   sunset: '去看一次日落', water: '好好喝一杯水', stretch: '伸一个大懒腰',
@@ -89,7 +89,8 @@ function parseToday(data) {
 function todayLine(today, day) {
   if (!today || typeof today !== 'object') return '今天还没来晒小日子';
   if (day && today.d && today.d !== day) return '今天还没来晒小日子';
-  var capName = CAP_NAMES[today.c] || '小菇';
+  var hasCap = !!(today.c && CAP_NAMES[today.c]);
+  var capName = hasCap ? CAP_NAMES[today.c] : '小菇';
   var extra = '';
   if (today.m) extra += ' · ' + today.m;
   if (today.v && CAP_NAMES[today.v]) extra += ' · 来客 ' + CAP_NAMES[today.v];
@@ -108,6 +109,7 @@ function todayLine(today, day) {
   var ev = today.et || EVENTS[(parseInt(today.e, 10) || 0) % EVENTS.length];
   var chName = today.ch && CHALLENGES[today.ch];
   var chLine = chName ? ' · 挑战 ' + chName : '';
+  if (!hasCap) return nameLine + '今天还没遇见小菇' + titleLine + extra + ' · ' + ev + chLine + wkLine + sgLine + decoLine + wishLine;
   return nameLine + '今天在' + capName + titleLine + extra + ' · ' + ev + chLine + wkLine + sgLine + decoLine + wishLine;
 }
 function isPoked(i) {

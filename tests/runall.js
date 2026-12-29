@@ -46,7 +46,8 @@ const tests = [
   'gugu_round51_test','gugu_round51_screens',
   'gugu_round52_test','gugu_round52_screens',
   'gugu_round53_test','gugu_round53_screens',
-  'gugu_round54_test','gugu_round54_screens'
+  'gugu_round54_test','gugu_round54_screens',
+  'gugu_round55_test'
 ];
 let fail = 0;
 for (const t of tests) {

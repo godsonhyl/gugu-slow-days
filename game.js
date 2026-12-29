@@ -1025,7 +1025,7 @@ function openDiaryPanel() { closeOtherPanels(); ui.diaryScroll = 0; ui.panel = '
 function openMissedPanel() { closeOtherPanels(); ui.missedScroll = 0; ui.panel = 'missed'; }
 // ---------- 生活流水册（round 27）----------
 // 「把和它一起做过的小事，按天翻成一册」——纯派生、零新增存档字段。
-// 从 state.dayMarks（70 天窗口，{c,e,n,a}）/ state.dailyStats（14 天窗口分量）/
+// 从 state.dayMarks（70 天窗口，{c,e,n,a}）/ state.dailyStats（366 天窗口分量）/
 // state.dailyAnswers / state.photos / state.letters 现有数据里推导出最近 12 天（含今天）。
 // 同天同设备一致（天气走 weatherOf、事件走 hashStr(day+'|book|0')、日记走 hashStr(day+'|diary|0')、
 // 时段场景走 hashStr(day+'|bookslot')）；不弹窗、不奖励菇币（收集随缘红线）。
@@ -2750,7 +2750,7 @@ function receiveSunsetJoin(q) {
     isNew = true;
     if (!state.life || typeof state.life !== 'object') state.life = { wishes: 0, sunset: 0, capsules: 0, owl: false };
     state.life.sunset = (state.life.sunset || 0) + 1;
-    if (tipOnce('sunsetJoin:' + xid)) state.coins += 2;
+    if (tipOnce('sunsetJoin:' + xid + ':' + todayKey())) state.coins += 2;
     bumpStat('sunset');
     syncTitles();
     save();
@@ -3331,24 +3331,8 @@ function companionStage() {
   }
   return { days: days, name: cur.name, word: cur.word, idx: idx, prog: clamp(prog, 0, 1), nextIn: nextIn, hasNext: !!next };
 }
-// 陪伴成长阶段条（主线）：header 与场景卡之间一条细带，显示当前阶段 / 天数 / 距下一阶段；点击进图鉴。
-function drawCompanionStage(cardY) {
-  var stg = companionStage();
-  var bond = bondInfo(state.petCount || 0);
-  var bandY = cardY - 18;
-  fillRR(18, bandY, W - 36, 14, 7, 'rgba(255,253,249,0.72)');
-  var bondName = (bond && bond.name) || '';
-  var label = stg.name + ' · 第 ' + stg.days + ' 天' + (bondName && bondName !== stg.name ? ' · ' + bondName : '');
-  text(fitText(label, 150, 9.5), 28, bandY + 10, 9.5, C.ink, 'left', 'bold');
-  var dot0 = W - 156;
-  for (var d = 0; d < COMPANION_STAGES.length; d++) {
-    ctx.fillStyle = d <= stg.idx ? C.pink : '#EFE4D6';
-    ctx.beginPath(); ctx.arc(dot0 + d * 8, bandY + 7, 2.4, 0, Math.PI * 2); ctx.fill();
-  }
-  var rightTxt = stg.hasNext ? ('再陪 ' + stg.nextIn + ' 天') : '满一年啦';
-  text(rightTxt, W - 28, bandY + 10, 9, C.ink2, 'right');
-  addHot(18, bandY, W - 36, 14, function () { openGrowthBookPanel(); });
-}
+// 陪伴成长阶段条已收进「我们的日子」成长册（review 修复）：原 header 下方细带会盖住右上角
+// 分享/菇友按钮（hotspot 后注册抢命中），现入口改为首页时光轴第二行的「✦ 我们的日子」chip。
 function termFor(day) {
   var md = (day || todayKey()).slice(5);
   for (var i = 0; i < TERMS.length; i++) if (TERMS[i].md === md) return TERMS[i];
@@ -3685,11 +3669,11 @@ function bumpStat(key) {
   if (!state.dayMarks || typeof state.dayMarks !== 'object') state.dayMarks = {};
   if (!state.dayMarks[td]) state.dayMarks[td] = { c: state.active || 'blue', e: todayEventIdx(), n: 0 };
   state.dayMarks[td].n = (state.dayMarks[td].n || 0) + 1;
-  var keys = [];
-  for (var k in state.dailyStats) keys.push(k);
-  if (keys.length > 14) {
-    keys.sort();
-    while (keys.length > 14) delete state.dailyStats[keys.shift()];
+  // 日统计保留 366 天（review 修复）：原先只留 14 天会把月度/年度报告的历史抹掉；
+  // 按日期键删 365 天前的旧行，月报/年报/去年今日都能算完整。
+  var cutoff = addDays(td, -365);
+  for (var dk in state.dailyStats) {
+    if (dk < cutoff) delete state.dailyStats[dk];
   }
 }
 function weeklyReport() {
@@ -3803,7 +3787,7 @@ function todaySnapshot() {
   var wk = weekStats7();
   var nm = myName();
   return {
-    d: todayKey(), c: (state.active || 'blue'), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans,
+    d: todayKey(), c: (state.active || (state.owned[0] && state.owned[0].cap) || ''), e: evIdx, et: evTitle, p: photo, b: bondIdx, a: ans,
     m: liveMood(si, true).label, v: g ? g.cap : '', w: wsh ? wsh.id : '', wl: wsh ? (wsh.lit || 0) : 0,
     t: ct ? ct.name : '', ch: todayChallenge().id,
     dt: daysTogether(), wk: wk, nm: nm ? nm : '', sg: signOf().k,
@@ -3848,9 +3832,10 @@ function checkMilestones() {
       cap: scap.id, shareKind: 'milestone', shareExtra: { n: hitS }
     });
   }
-  // 跨年倒计时卡：窗口内每天首次打开弹出
+  // 跨年倒计时卡：窗口内每天首次打开弹出；还没遇见第一只小菇时不抢首屏（review 修复），
+  // 也不消耗当天 tip，等它真正拥有小菇后再补弹。
   var nycd2 = nyCountdown();
-  if (nycd2 && tipOnce('nyCountdown:' + todayKey())) {
+  if (nycd2 && state.owned && state.owned.length > 0 && tipOnce('nyCountdown:' + todayKey())) {
     var nycap = capById(state.active || 'blue');
     milestoneQueue.push({
       title: nycd2.name,
@@ -5491,7 +5476,9 @@ function dailyRefresh() {
     // 清理按日过期的 tips 键，避免长期积累
     if (state.tips && typeof state.tips === 'object') {
       for (var tk in state.tips) {
-        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0 || tk.indexOf('missed:') === 0 || tk.indexOf('await:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        if ((tk.indexOf('term:') === 0 || tk.indexOf('quizReward:') === 0 || tk.indexOf('tasks:') === 0 || tk.indexOf('answerReward:') === 0 || tk.indexOf('momentReward:') === 0 || tk.indexOf('poke:') === 0 || tk.indexOf('luckyHit:') === 0 || tk.indexOf('challenge7:') === 0 || tk.indexOf('nyCountdown:') === 0 || tk.indexOf('missed:') === 0 || tk.indexOf('await:') === 0 || tk.indexOf('challenge:') === 0 || tk.indexOf('compatQuiz:') === 0 || tk.indexOf('sunset:') === 0 || tk.indexOf('dawnCap:') === 0 || tk.indexOf('nightEgg:') === 0) && tk.slice(tk.indexOf(':') + 1) < td) delete state.tips[tk];
+        // sunsetJoin 的 key 是 'sunsetJoin:<xid>:<日期>'，日期在最后一个冒号之后
+        else if (tk.indexOf('sunsetJoin:') === 0 && tk.slice(tk.lastIndexOf(':') + 1) < td) delete state.tips[tk];
       }
     }
     // 补上昨天及更早未及回复的便签（AI 请求仍挂着的 note.aiPend 也在此兜底落本地回信）
@@ -6864,7 +6851,6 @@ function drawHome(t) {
   var idleAct = idleActAt(si, moodState.key, t);
   // 状态胶囊 + 今日小事件 + 节气 / 跨年徽章 + 小菇
   drawHomeSceneCard(t, si, slot, cap, daySeed, cardY, cardH, moodState, idleAct);
-  drawCompanionStage(cardY);
   // 台词条：情绪事件与待机小动作交替出现（先算好 beat，小红点按钮仍在下面画）
   var barY = cardY + cardH - 56;
   fillRR(28, barY, 319, 44, 14, 'rgba(255,253,249,0.92)');
@@ -7174,6 +7160,9 @@ function drawHomeMushroom(t, si, slot, cap, moodState, idleAct, mx, my, ms, card
           base = zoneLine(zone, cap, myTurn);
           var prg = petProgressText(myTurn);
           base = prg.prefix + base + prg.suffix;
+          // 个体小性格（round 43 review 修复）：约 30% 的摸菇顺带说一句性格台词，
+          // 让 capNature 的 pet 池真正出现在互动里（此前 petLine 只被测试调用过）。
+          if (hashStr('petn|' + todayKey() + '|' + state.petCount) % 10 < 3) base = base + ' · ' + petLine(cap);
         }
         showToast(base + (state.petCount % 8 === 0 ? ' +5 菇币' : ' +1 菇币'));
       }
@@ -7750,6 +7739,11 @@ function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
   fillRR(136, ty + 34, 104, 18, 9, '#F8E9E1', '#EAD3C8', 1);
   text('✈ 晒一晒', 188, ty + 43, 9, '#B06D5F', 'center', 'bold');
   addHot(136, ty + 34, 104, 18, function () { openShareSheet(); });
+  // 主线入口（review 修复）：陪伴成长册「我们的日子」放在第二行右侧空位，
+  // 替代原 header 下方被按钮覆盖的陪伴阶段条；点开成长册看阶段/关系线/那年今日。
+  fillRR(248, ty + 34, 95, 18, 9, '#F4F8EC', '#D8E2D2', 1);
+  text('✦ 我们的日子', 295.5, ty + 43, 9, '#597A5C', 'center', 'bold');
+  addHot(248, ty + 34, 95, 18, function () { openGrowthBookPanel(); });
   ctx.strokeStyle = '#F0E5D8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(38, ty + 62); ctx.lineTo(337, ty + 62); ctx.stroke();
   for (var i = 0; i < SLOTS.length; i++) {
@@ -7763,7 +7757,7 @@ function drawHomeTimeline(t, si, realIdx, cardY, cardH) {
     }
     text(pad2(SLOTS[i].h) + ':00', dx, ty + 84, 9, on ? C.ink : C.ink2, 'center', on ? 'bold' : 'normal');
     (function (idx) {
-      addHot(dx - 18, ty + 44, 36, 50, function () {
+      addHot(dx - 18, ty + 52, 36, 42, function () {
         ui.slotOverride = idx;
         showToast(idx === realIdx ? '回到此刻 · ' + SLOTS[idx].name : '回看 ' + pad2(SLOTS[idx].h) + ':00 · ' + SLOTS[idx].name);
       });
@@ -8064,6 +8058,7 @@ function drawBlind(t) {
     }
     if (state.owned.length === 0) {
       text('还没有小菇，先拆一个盲盒吧', 187, gy + 42, 11, C.ink2, 'center');
+      text('拆一只，它就会每天在家等你回来', 187, gy + 58, 9.5, C.ink2, 'center');
     }
   }
 }
